@@ -166,7 +166,7 @@ const research = {
       if (covered.has(title.toLowerCase()) || seen.has(title.toLowerCase())) { dropped.push({ title, reason: 'already covered' }); return; }
       const urls = [...new Set((Array.isArray(t.urls) ? t.urls : []).map(normUrl).filter(u => u && given.has(u)))];
       if (!urls.length) { dropped.push({ title, reason: 'no source link from the supplied list' }); return; }
-      const sites = new Set(urls.map(hostOf)).size;
+      const sites = new Set(urls.map(u => given.get(u).site || hostOf(u))).size;
       const recent = urls.filter(u => {
         const at = given.get(u).publishedAt ? new Date(given.get(u).publishedAt).getTime() : NaN;
         return Number.isFinite(at) && now - at >= 0 && now - at <= 24 * 3600000;

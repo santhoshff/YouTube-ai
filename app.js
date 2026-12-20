@@ -1,12 +1,12 @@
 /* Reelworks dashboard.
-   All rules about when a video may post live in gates.js and are tested there.
-   This file only shows them and passes the buttons through to them.
-   Sample data is used until the agents are connected. Nothing is uploaded from here. */
+   The server holds the real state and enforces every rule. This file shows that state, sends
+   the buttons to the server, and uses gates.js only to draw the five lamps.
+   Nothing is uploaded to YouTube yet. */
 (function () {
   'use strict';
 
   var G = window.Gates;
-  var KEY = 'reelworks.v1';
+  var TOKEN_KEY = 'reelworks.token';
   var MIN = 60000;
   var TABS = [
     { id: 'approve', label: 'Approve', icon: 'check' },
@@ -60,106 +60,40 @@
     return (g.id === 'running' || g.id === 'complete') ? 'stop' : 'hold';
   }
 
-  /* ---------- sample data ---------- */
+  /* ---------- state and server ---------- */
 
-  function nextSlot(now) {
-    var hours = [9, 12, 15, 19, 21];
-    var floor = now.getTime() + 30 * MIN;
-    for (var i = 0; i < hours.length; i++) {
-      var c = atLocal(now, 0, hours[i]);
-      if (c.getTime() >= floor) return c;
-    }
-    return atLocal(now, 1, 9);
-  }
-
-  function seed(now) {
-    var posted = [
-      [1, 'Phone audio fixes in two minutes', 'tips', 400],
-      [2, 'Five free AI tools you can use today', 'tools', 2400],
-      [3, 'Stop doing this when you film', 'tips', 350],
-      [4, 'A free tool that cleans a noisy voice', 'tools', 1800],
-      [5, 'Three edits every reel needs', 'tips', 500],
-      [6, 'Free captions in one tap', 'tools', 2100],
-      [7, 'What to film first', 'tips', 450]
-    ].map(function (r, i) {
-      var when = atLocal(now, i - 7, 19, 0).toISOString();
-      return {
-        id: r[0], title: r[1], kind: r[2], views: r[3], stage: 'posted', status: 'posted',
-        caption: 'Posted.', file: 'video-' + r[0] + '.mp4', fileVersion: 1,
-        ok: 'yes', okMark: null, postedAt: when, scheduledAt: when, callbackAt: null
-      };
-    });
-    var queue = [
-      {
-        id: 8, title: 'Three free tools that edit video for you', kind: 'tools', stage: 'edited', status: 'awaiting',
-        caption: 'Three free tools that cut, caption and polish your clips. Save this for later.',
-        file: 'video-8.mp4', fileVersion: 1, ok: 'no', okMark: null,
-        scheduledAt: nextSlot(now).toISOString(), postedAt: null, callbackAt: null,
-        hooks: ['Stop paying for video editors.', 'This free tool did my edit in 40 seconds.', 'I tested 3 editors so you do not have to.'],
-        script: 'Open with the finished clip. Show tool one cutting silence, tool two adding captions, tool three fixing sound. End on the one you would keep.'
-      },
-      {
-        id: 9, title: 'Why your reels stop at three seconds', kind: 'tips', stage: 'edited', status: 'awaiting',
-        caption: 'The first three seconds decide everything. Here is the fix.',
-        file: 'video-9.mp4', fileVersion: 1, ok: 'no', okMark: null,
-        scheduledAt: atLocal(now, 1, 12).toISOString(), postedAt: null, callbackAt: null,
-        hooks: ['Your reel is losing people at second three.', 'Do this before you post anything.', 'Nobody tells you this about hooks.'],
-        script: 'Show a reel dropping off at second three, then three fixes: result first, motion first, one sentence only.'
-      }
-    ];
-    var early = [
-      {
-        id: 10, title: 'Why most AI agents fail on day two', kind: 'tips', stage: 'script', status: 'awaiting',
-        caption: '', file: '', fileVersion: 0, ok: 'no', okMark: null, scheduledAt: null, postedAt: null, callbackAt: null,
-        hooks: ['Your AI agent will break tomorrow.', 'Day two is where agents fail.', 'I built one. Here is what broke.'],
-        script: 'Draft in progress. Needs footage.'
-      },
-      {
-        id: 11, title: 'The cheapest way to try voice AI', kind: 'tools', stage: 'idea', status: 'awaiting',
-        caption: '', file: '', fileVersion: 0, ok: 'no', okMark: null, scheduledAt: null, postedAt: null, callbackAt: null
-      }
-    ];
-    return {
-      v: 1,
-      paused: false,
-      nextId: 12,
-      videos: posted.concat(queue, early),
-      topics: [
-        { id: 't1', title: 'A free way to clean up phone audio', why: 'Viewers ask about sound more than any other fix.', stories: 14, sites: 9, growth: 120 },
-        { id: 't2', title: 'Free caption tools compared', why: 'Captions help people watching without sound.', stories: 11, sites: 7, growth: 80 },
-        { id: 't3', title: 'How to plan a week of reels in one hour', why: 'Planning is the step people skip.', stories: 8, sites: 5, growth: 35 },
-        { id: 't4', title: 'Is a ring light worth it?', why: 'Often searched before a first purchase.', stories: 6, sites: 4, growth: 10 }
-      ],
-      log: [{ t: now.toISOString(), m: 'Sample data loaded. Nothing is connected yet.' }]
-    };
-  }
-
-  /* ---------- state ---------- */
-
-  var state;
+  var state = null;        // the server's copy, or null before the first load
+  var token = readToken();
   var openKeys = {};
   var pendingStop = null;
   var say = { text: '', bad: false };
+  var notice = null;       // a message shown at the top of the page: { text, bad }
   var tab = 'approve';
+  var offline = false;
+  var busy = {};           // agent buttons that are waiting for an answer
+  var inflight = 0;        // requests that change things
 
-  function loadState() {
-    try {
-      var raw = window.localStorage.getItem(KEY);
-      if (raw) {
-        var s = JSON.parse(raw);
-        if (s && s.v === 1 && Array.isArray(s.videos) && Array.isArray(s.topics) && Array.isArray(s.log)) return s;
-      }
-    } catch (e) { /* storage blocked or damaged: start from the sample */ }
-    return seed(new Date());
+  function readToken() { try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function writeToken(t) {
+    token = t || '';
+    try { if (t) window.localStorage.setItem(TOKEN_KEY, t); else window.localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
   }
-  function save() {
-    try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+
+  /* Returns { status, body }. Throws only when the network itself fails. */
+  function api(path, method, body) {
+    var headers = { 'content-type': 'application/json' };
+    if (token) headers.authorization = 'Bearer ' + token;
+    return window.fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (b) {
+          if (res.status === 401 && path !== '/api/login') { writeToken(''); state = null; }
+          return { status: res.status, body: b };
+        });
+      });
   }
-  function note(msg, now) {
-    state.log.unshift({ t: (now || new Date()).toISOString(), m: msg });
-    state.log = state.log.slice(0, 30);
-  }
+
   function findVideo(id) {
+    if (!state) return null;
     for (var i = 0; i < state.videos.length; i++) if (state.videos[i].id === id) return state.videos[i];
     return null;
   }
@@ -170,6 +104,74 @@
     return { pass: false };
   }
   function needsYou(e) { return !(gate(e, 'ok').pass && gate(e, 'same').pass); }
+
+  function typing() {
+    var a = document.activeElement;
+    return !!(a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT'));
+  }
+
+  function refresh() {
+    if (!token || inflight > 0) return Promise.resolve();
+    return api('/api/state', 'GET').then(function (r) {
+      if (r.status === 200) { state = r.body.state; offline = false; }
+      else if (r.status !== 401) { offline = true; }
+      if (!typing()) render();
+    }).catch(function () { offline = true; if (!typing()) render(); });
+  }
+
+  /* One change, sent to the server. The server decides; we show what it says. */
+  function act(payload) {
+    inflight++;
+    return api('/api/act', 'POST', payload).then(function (r) {
+      inflight--;
+      if (r.status === 200) {
+        state = r.body.state; offline = false;
+        say = { text: r.body.message || '', bad: r.body.ok === false };
+        if (r.body.ok === false) notice = { text: r.body.message, bad: true };
+        else notice = null;
+      } else if (r.status !== 401) {
+        say = { text: 'The server had a problem. Nothing changed.', bad: true };
+        notice = { text: say.text, bad: true };
+      }
+      pendingStop = null;
+      render();
+      return r;
+    }).catch(function () {
+      inflight--;
+      say = { text: 'No connection. Nothing changed.', bad: true };
+      notice = { text: say.text, bad: true };
+      render();
+    });
+  }
+
+  function run(text) { return act({ type: 'command', text: text }); }
+
+  function runAgent(name, id) {
+    var key = name + (id || '');
+    if (busy[key]) return;
+    busy[key] = true;
+    notice = null;
+    inflight++;
+    render();
+    api('/api/agent', 'POST', { agent: name, id: id }).then(function (r) {
+      inflight--; delete busy[key];
+      if (r.status === 200) { state = r.body.state; offline = false; notice = { text: r.body.message || 'Done.', bad: r.body.ok === false }; }
+      else if (r.status !== 401) { notice = { text: r.body.message || 'The agent could not finish. Nothing changed.', bad: true }; }
+      render();
+    }).catch(function () {
+      inflight--; delete busy[key];
+      notice = { text: 'No connection. Nothing changed.', bad: true };
+      render();
+    });
+  }
+
+  function viewLogin() {
+    return '<div class="login card"><h1>Open the factory</h1><p class="lede">Enter your passcode. This device remembers it for 30 days.</p>' +
+      '<form class="edit" id="loginform"><label for="pc">Passcode</label>' +
+      '<input id="pc" name="passcode" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>' +
+      '<button class="btn primary" type="submit">Open</button>' +
+      '<p class="say' + (say.bad ? ' bad' : '') + '" role="status" aria-live="polite">' + esc(say.text) + '</p></form></div>';
+  }
 
   /* ---------- views ---------- */
 
@@ -182,11 +184,11 @@
 
     var h = '<div class="page-head"><h1>Approve</h1><p class="lede">' +
       (queue.length === 0 ? 'Nothing is ready for a decision yet.'
-        : waiting === 0 ? 'Every video here has your OK. They post at their planned time.'
+        : waiting === 0 ? 'Every video here has your OK. They are held until YouTube upload is connected.'
         : plural(waiting, 'video is', 'videos are') + ' waiting for your OK. Nothing posts without it.') + '</p></div>';
 
     if (queue.length === 0) {
-      h += '<div class="empty"><b>The queue is empty</b>When an edited video is ready, it appears here with a button to approve it.</div>';
+      h += '<div class="empty"><b>The queue is empty</b>Find a topic, write its script, then add the edited video. It appears here for your OK.</div>';
     } else {
       h += '<div class="stack">' + queue.map(function (v) { return approvalCard(v, now, ctx); }).join('') + '</div>';
     }
@@ -207,19 +209,19 @@
 
     var team = [
       ['Manager', 'Phones you for approval', 'Voice call is not set up'],
-      ['Research', 'Finds topics and scores them', 'Not connected'],
+      ['Research', 'Finds topics and scores them', 'Ready'],
       ['Source video', 'Picks the best parts of your clips', 'Not connected'],
       ['Editor', 'Cuts, captions, sound', 'Not connected'],
-      ['Thumbnail and title', 'Writes the title, caption, thumbnail', 'Not connected'],
+      ['Thumbnail and title', 'Writes the title, caption, thumbnail', 'Ready'],
       ['SEO', 'Predicts reach, picks the time', 'Not connected'],
       ['Uploader', 'Posts only after every gate passes', 'Not connected']
     ];
     h += '<section class="section"><details class="card gates" data-key="team"' + (openKeys.team ? ' open' : '') + '>' +
-      '<summary>Team of 7 agents, none connected yet</summary><ul class="team">' +
+      '<summary>Team of 7 agents, 2 ready</summary><ul class="team">' +
       team.map(function (t) {
         return '<li><div><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div><span>' + esc(t[2]) + '</span></li>';
       }).join('') + '</ul>' +
-      '<div class="actions"><button class="btn small" type="button" data-reset="1">Reset sample data</button></div></details></section>';
+      '<div class="actions"><button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
     return h;
   }
 
@@ -279,20 +281,37 @@
       '<div class="actions">' + actions + '</div></article>';
   }
 
+  function sourceLinks(urls) {
+    var items = (urls || []).filter(function (u) { return /^https:\/\//.test(u); }).slice(0, 4).map(function (u) {
+      var host = u; try { host = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { /* keep */ }
+      return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(host) + '</a>';
+    });
+    return items.length ? '<p class="sources">Sources: ' + items.join(', ') + '</p>' : '';
+  }
+
+  function agentBtn(label, busyLabel, name, id, primary) {
+    var key = name + (id || '');
+    var on = !!busy[key];
+    return '<button class="btn' + (primary ? ' primary' : '') + (on ? ' working' : '') + '" type="button" data-agent="' + name + '"' +
+      (id ? ' data-id="' + id + '"' : '') + (on ? ' disabled aria-busy="true"' : '') + '>' + esc(on ? busyLabel : label) + '</button>';
+  }
+
   function viewTopics() {
-    var h = '<div class="page-head"><h1>Topics</h1><p class="lede">Ideas from the research agent, scored from counts anyone can check.</p></div>' +
-      '<div class="banner note">Sample topics. The research agent will fill this list with real topics, each with an opened source link.</div>';
-    var items = state.topics.map(function (t) {
-      var score = Math.min(100, Math.round(t.stories * 2 + t.sites * 3 + t.growth / 2));
-      return { t: t, score: score };
-    }).sort(function (a, b) { return b.score - a.score; });
-    h += '<div class="stack">' + items.map(function (x) {
-      var t = x.t;
-      return '<article class="card topic"><div class="topic-top"><div class="score">' + x.score + '<small>out of 100</small></div>' +
+    var h = '<div class="page-head"><h1>Topics</h1><p class="lede">Ideas from the research agent. Each one comes from real news links you can open. The score is worked out from those links, not guessed.</p></div>';
+    h += '<form class="card edit" id="nicheform" autocomplete="off"><label for="niche">What is the channel about?</label>' +
+      '<input id="niche" name="niche" maxlength="200" value="' + esc(state.settings.niche) + '">' +
+      '<div class="row"><button class="btn small" type="submit">Save</button>' + agentBtn('Find topics', 'Looking for topics', 'research', '', true) + '</div>' +
+      '<p class="help">Research reads the last two days of Google News India and Hacker News, then keeps only topics it can show a link for.</p></form>';
+    var items = state.topics.slice().sort(function (a, b) { return (a.taken ? 1 : 0) - (b.taken ? 1 : 0) || b.score - a.score; });
+    if (!items.length) {
+      return h + '<div class="empty" style="margin-top:14px"><b>No topics yet</b>Tap Find topics. It takes about 20 seconds.</div>';
+    }
+    h += '<div class="stack" style="margin-top:14px">' + items.map(function (t) {
+      return '<article class="card topic"><div class="topic-top"><div class="score">' + t.score + '<small>out of 100</small></div>' +
         '<div><h2>' + esc(t.title) + '</h2><p class="vmeta">' + esc(t.why) + '</p></div></div>' +
-        '<div class="bar" aria-hidden="true"><i style="width:' + x.score + '%"></i></div>' +
-        '<p class="facts">' + plural(t.stories, 'story', 'stories') + ' on ' + plural(t.sites, 'site', 'sites') + ', up ' + t.growth + '% in 24 hours</p>' +
-        (t.taken ? '<p><span class="chip go">Added as an idea</span></p>'
+        '<div class="bar" aria-hidden="true"><i style="width:' + t.score + '%"></i></div>' +
+        '<p class="facts">' + esc(t.basis) + '</p>' + sourceLinks(t.urls) +
+        (t.taken ? '<p><span class="chip go">Added as a video</span></p>'
           : '<button class="btn" type="button" data-take="' + esc(t.id) + '">Make this video</button>') +
         '</article>';
     }).join('') + '</div>';
@@ -301,26 +320,49 @@
 
   var STAGE = { idea: 'Idea', script: 'Script', filmed: 'Filmed', edited: 'Edited', posted: 'Posted' };
 
+  function marked(text) { return esc(text).replace(/\[CHECK\]/g, '<mark>[CHECK]</mark>'); }
+
   function viewScripts(now) {
     var vids = state.videos.filter(function (v) { return v.status === 'awaiting'; });
     var order = { idea: 0, script: 1, filmed: 2, edited: 3 };
     vids.sort(function (a, b) { return order[a.stage] - order[b.stage] || a.id - b.id; });
-    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Every video that has not posted. Edit a caption here. If you change it after your OK, the OK is cancelled and you approve again.</p></div>';
+    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Every video that has not posted. Change a caption, title or file after your OK and the OK is cancelled. You approve again.</p></div>';
     if (!vids.length) {
-      return h + '<div class="empty"><b>No scripts yet</b>Pick a topic and the script writer starts here.</div>';
+      return h + '<div class="empty"><b>No videos yet</b>Pick a topic on the Topics tab and it starts here.</div>';
     }
     h += '<div class="stack">' + vids.map(function (v) {
       var changed = v.ok === 'yes' && v.okMark !== G.fingerprint(v);
       var hooks = v.hooks ? '<ul class="hooks">' + v.hooks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
-      var script = v.script ? '<p class="script">' + esc(v.script) + '</p>' : '';
-      var edit = v.stage === 'idea' ? '<p class="vmeta" style="margin-top:10px">The script writer has not started on this idea yet.</p>' :
-        '<form class="edit" data-capform="' + v.id + '"><label for="cap' + v.id + '">Caption</label>' +
-        '<textarea id="cap' + v.id + '" name="caption">' + esc(v.caption) + '</textarea>' +
-        (v.ok === 'yes' ? '<p class="warn">' + (changed ? 'Changed after your OK. Approve again on the Approve tab.' : 'You already said OK. Saving a different caption cancels it.') + '</p>' : '') +
-        '<button class="btn small" type="submit">Save caption</button></form>';
+      var script = v.script ? '<p class="script">' + marked(v.script) + '</p>' : '';
+      var check = v.needsCheck ? '<p class="warn" style="margin-top:8px">Some numbers are marked [CHECK] because the source does not contain them. Fix or remove those lines before you film.</p>' : '';
+      var body = '';
+      if (v.stage === 'idea') {
+        body = '<div class="actions">' + (String(v.sourceText || '').trim()
+          ? agentBtn('Write the script', 'Writing the script', 'script', v.id, true)
+          : '<p class="vmeta">This idea has no source text, so the script writer cannot start.</p>') + '</div>';
+      } else {
+        body = '<form class="edit" data-capform="' + v.id + '"><label for="cap' + v.id + '">Caption</label>' +
+          '<textarea id="cap' + v.id + '" name="caption" maxlength="2000">' + esc(v.caption) + '</textarea>' +
+          (v.ok === 'yes' ? '<p class="warn">' + (changed ? 'Changed after your OK. Approve again on the Approve tab.' : 'You already said OK. Saving a different caption cancels it.') + '</p>' : '') +
+          '<button class="btn small" type="submit">Save caption</button></form>';
+        var titles = '';
+        if (v.titleOptions && v.titleOptions.length) {
+          titles = '<div class="edit"><label>Title</label><div class="choices" role="group" aria-label="Title options">' +
+            v.titleOptions.map(function (t, i) {
+              return '<button class="choice" type="button" data-title="' + v.id + '" data-index="' + i + '"' + (t === v.title ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' + esc(t) + '</button>';
+            }).join('') + '</div>' +
+            (v.thumbnail ? '<p class="vmeta"><b>Thumbnail:</b> ' + esc(v.thumbnail) + '</p>' : '') +
+            (v.description ? '<p class="vmeta"><b>Description:</b> ' + esc(v.description) + '</p>' : '') + '</div>';
+        }
+        body += titles + '<div class="actions">' + agentBtn(v.titleOptions ? 'Write new titles' : 'Write titles and thumbnail', 'Writing titles', 'title', v.id, false) + '</div>';
+        body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited video: file name or link') + '</label>' +
+          '<input id="file' + v.id + '" name="file" maxlength="500" placeholder="https://drive.google.com/..." value="' + esc(v.file || '') + '">' +
+          '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for my OK') + '</button>' +
+          '<p class="help">The editor agent is not built yet, so you add the finished video yourself.</p></form>';
+      }
       return '<article class="card"><div class="vhead"><div class="thumb" style="--h:' + hueOf(v.id) + '" aria-hidden="true">#' + v.id + '</div>' +
         '<div><h2 class="vtitle">' + esc(v.title) + '</h2><p class="vmeta"><span class="chip">' + esc(STAGE[v.stage]) + '</span></p></div></div>' +
-        hooks + script + edit + '</article>';
+        hooks + script + check + body + '</article>';
     }).join('') + '</div>';
     return h;
   }
@@ -358,7 +400,6 @@
   function viewReport() {
     var posted = state.videos.filter(function (v) { return v.status === 'posted' && typeof v.views === 'number'; });
     var h = '<div class="page-head"><h1>Report</h1><p class="lede">Views at the same age for every posted video, compared with your own average.</p></div>';
-    h += '<div class="banner note">Sample numbers. After posting, the SEO agent fills this in from YouTube.</div>';
     if (posted.length < 3) {
       return h + '<div class="empty"><b>Not enough videos yet</b>After three posted videos this page compares each one with your average.</div>';
     }
@@ -399,87 +440,56 @@
   function render() {
     var now = new Date();
     var main = document.getElementById('main');
+    var tabs = document.getElementById('tabs');
+    var pause = document.getElementById('pause');
+    document.getElementById('now').textContent = fmtDate(now) + ', ' + G.clock(now);
+
+    if (!token || !state) {
+      pause.hidden = true;
+      tabs.innerHTML = '';
+      main.innerHTML = token ? '<div class="empty"><b>Opening the factory</b>One moment.</div>' + (offline ? '<div class="banner stop" role="status">Cannot reach the server. Check your connection.</div>' : '') : viewLogin();
+      document.title = 'Reelworks';
+      return;
+    }
+    pause.hidden = false;
+
     var views = { approve: viewApprove, topics: viewTopics, scripts: viewScripts, calendar: viewCalendar, report: viewReport };
-    var banner = state.paused ?
-      '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>' : '';
-    main.innerHTML = banner + views[tab](now);
+    var banners = '';
+    if (offline) banners += '<div class="banner stop" role="status">Cannot reach the server. You are looking at the last saved view.</div>';
+    if (state.paused) banners += '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>';
+    if (notice) banners += '<div class="banner ' + (notice.bad ? 'stop' : 'note') + '" role="status">' + esc(notice.text) + '</div>';
+    main.innerHTML = banners + views[tab](now);
 
     var waiting = state.videos.filter(inQueue).filter(function (v) { return needsYou(G.evaluate(v, ctxFor(now))); }).length;
-    document.getElementById('tabs').innerHTML = TABS.map(function (t) {
+    tabs.innerHTML = TABS.map(function (t) {
       return '<button class="tab" type="button" data-tab="' + t.id + '"' + (t.id === tab ? ' aria-current="page"' : '') + '>' +
         icon(t.icon) + '<span>' + t.label + '</span>' +
         (t.id === 'approve' && waiting ? '<span class="count" aria-label="' + waiting + ' waiting">' + waiting + '</span>' : '') + '</button>';
     }).join('');
 
-    var pause = document.getElementById('pause');
     pause.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
     pause.querySelector('span').textContent = state.paused ? 'Paused. Resume' : 'Running. Pause';
-    document.getElementById('now').textContent = fmtDate(now) + ', ' + G.clock(now);
     document.title = (waiting ? '(' + waiting + ') ' : '') + 'Reelworks';
   }
 
-  /* ---------- actions ---------- */
-
-  function run(text) {
-    var now = new Date();
-    var cmd = G.parseCommand(text);
-    var res = G.applyCommand(state, cmd, now);
-    say = { text: res.message, bad: !res.ok };
-    if (res.ok) {
-      state = res.state;
-      note(res.message, now);
-      save();
-    }
-    pendingStop = null;
-    render();
-  }
-
-  function tick() {
-    var now = new Date();
-    var changed = false;
-    state.videos = state.videos.map(function (v) {
-      var r = inQueue(v) ? G.rollSlot(v, now) : v;
-      if (r !== v) {
-        changed = true;
-        note('Video ' + v.id + ' moved to ' + whenText(r.scheduledAt, now) + '.', now);
-      }
-      return r;
-    });
-    state.videos.forEach(function (v) {
-      if (!inQueue(v)) return;
-      if (v.callbackAt && now.getTime() >= new Date(v.callbackAt).getTime() && v.ok !== 'yes') {
-        note('Call-back due for video ' + v.id + '. Voice calls are not set up yet, so approve it here.', now);
-        v.callbackAt = null;
-        changed = true;
-      }
-      var e = G.evaluate(v, ctxFor(now));
-      if (e.ready) {
-        v.status = 'posted';
-        v.stage = 'posted';
-        v.postedAt = now.toISOString();
-        note('Video ' + v.id + ' passed all five gates and is marked posted. Sample mode: nothing was uploaded.', now);
-        changed = true;
-      }
-    });
-    if (changed) save();
-    var a = document.activeElement;
-    var typing = a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT');
-    if (!typing) render();
-  }
+  /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-reset],#pause');
-    if (!el) return;
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],#pause');
+    if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
     if (el.hasAttribute('data-tab')) {
       tab = el.getAttribute('data-tab');
       pendingStop = null;
+      notice = null;
       try { history.replaceState(null, '', '#' + tab); } catch (e) { /* ignore */ }
       render();
       window.scrollTo(0, 0);
       document.getElementById('main').focus({ preventScroll: true });
       return;
     }
+    if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }
+    if (inflight > 0) return; // one change at a time
     if (el.hasAttribute('data-cmd')) { run(el.getAttribute('data-cmd')); return; }
     if (el.hasAttribute('data-stop')) {
       var id = Number(el.getAttribute('data-stop'));
@@ -489,49 +499,49 @@
       setTimeout(function () { if (pendingStop === id) { pendingStop = null; render(); } }, 5000);
       return;
     }
-    if (el.hasAttribute('data-take')) {
-      var tid = el.getAttribute('data-take');
-      var topic = state.topics.filter(function (t) { return t.id === tid; })[0];
-      if (!topic || topic.taken) return;
-      topic.taken = true;
-      state.videos.push({
-        id: state.nextId, title: topic.title, kind: 'tips', stage: 'idea', status: 'awaiting',
-        caption: '', file: '', fileVersion: 0, ok: 'no', okMark: null, scheduledAt: null, postedAt: null, callbackAt: null
-      });
-      note('Idea added: ' + topic.title + ' (video ' + state.nextId + ').');
-      state.nextId += 1;
-      save();
-      render();
+    if (el.hasAttribute('data-take')) { act({ type: 'take', topicId: el.getAttribute('data-take') }); return; }
+    if (el.hasAttribute('data-title')) {
+      act({ type: 'title', id: Number(el.getAttribute('data-title')), index: Number(el.getAttribute('data-index')) });
       return;
     }
-    if (el.hasAttribute('data-reset')) {
-      if (window.confirm('Replace everything with the sample data?')) {
-        state = seed(new Date());
-        say = { text: '', bad: false };
-        save();
-        render();
-      }
-    }
+    if (el.hasAttribute('data-agent')) { runAgent(el.getAttribute('data-agent'), el.getAttribute('data-id') ? Number(el.getAttribute('data-id')) : undefined); }
   });
 
   document.addEventListener('submit', function (ev) {
     var f = ev.target;
     ev.preventDefault();
+    if (f.id === 'loginform') {
+      var btn = f.querySelector('button');
+      btn.disabled = true;
+      api('/api/login', 'POST', { passcode: f.elements.passcode.value }).then(function (r) {
+        if (r.status === 200 && r.body.token) {
+          writeToken(r.body.token);
+          say = { text: '', bad: false };
+          render();
+          return refresh();
+        }
+        say = { text: r.body.error || 'That did not work. Try again.', bad: true };
+        render();
+      }).catch(function () {
+        say = { text: 'No connection. Try again.', bad: true };
+        render();
+      });
+      return;
+    }
+    if (!state || inflight > 0) return;
     if (f.id === 'cmdform') {
       run(f.elements.cmd.value);
       var inp = document.getElementById('cmdin');
-      if (inp) { inp.value = ''; }
+      if (inp) inp.value = '';
       return;
     }
+    if (f.id === 'nicheform') { act({ type: 'settings', niche: f.elements.niche.value }); return; }
     if (f.hasAttribute('data-capform')) {
-      var v = findVideo(Number(f.getAttribute('data-capform')));
-      var text = String(f.elements.caption.value).trim();
-      if (!v) return;
-      if (text === v.caption) { return; }
-      v.caption = text;
-      note('Caption changed for video ' + v.id + (v.ok === 'yes' ? '. Your earlier OK no longer counts.' : '.'));
-      save();
-      render();
+      act({ type: 'caption', id: Number(f.getAttribute('data-capform')), caption: f.elements.caption.value });
+      return;
+    }
+    if (f.hasAttribute('data-attachform')) {
+      act({ type: 'attach', id: Number(f.getAttribute('data-attachform')), file: f.elements.file.value });
     }
   });
 
@@ -542,12 +552,14 @@
 
   /* ---------- start ---------- */
 
-  state = loadState();
   var fromHash = (window.location.hash || '').replace('#', '');
   if (TABS.some(function (t) { return t.id === fromHash; })) tab = fromHash;
   render();
-  tick();
-  setInterval(tick, 20000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
-  window.__reelworks = { get state() { return state; }, tick: tick, run: run, render: render };
+  refresh();
+  setInterval(function () { if (!document.hidden) refresh(); }, 20000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  window.__reelworks = {
+    get state() { return state; }, refresh: refresh, run: run, render: render,
+    setTab: function (t) { tab = t; render(); }
+  };
 })();
