@@ -160,6 +160,11 @@ h2 { font: 650 17px/1.2 var(--font-head); }
   font-weight: 600; display: flex; gap: 10px; align-items: flex-start;
 }
 .banner.stop { background: var(--stop-bg); color: var(--stop); }
+.banner.update {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14.5px;
+}
+.banner.update .btn { flex: none; min-width: 96px; background: var(--bg); color: var(--ink); border-color: var(--bg); }
 .banner.note { background: var(--soft); color: var(--ink-2); font-weight: 500; font-size: 14px; }
 
 .stack { display: grid; gap: 14px; }

@@ -19,6 +19,7 @@ function start(opts) {
     agents: o.agents || { research: async () => ({ ok: false, errors: ['fake'] }), script: async () => ({ ok: false, errors: ['fake'] }), title: async () => ({ ok: false, errors: ['fake'] }) },
     getSources: o.getSources || (async () => [])
   });
+  const buildRef = { v: o.build || 'b1' };
   const doors = { '/api/login': app.login, '/api/state': app.state, '/api/act': app.act, '/api/agent': app.agent, '/api/health': app.health };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -35,6 +36,8 @@ function start(opts) {
       });
       return;
     }
+    if (url.pathname === '/build.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); res.end('window.__BUILD__ = ' + JSON.stringify(buildRef.v) + ';'); return; }
+    if (url.pathname === '/version.json') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ v: buildRef.v })); return; }
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     const file = path.join(__dirname, name);
     if (!file.startsWith(__dirname) || !fs.existsSync(file) || fs.statSync(file).isDirectory() || /node_modules|android|\.git/.test(name)) {
@@ -44,7 +47,7 @@ function start(opts) {
     fs.createReadStream(file).pipe(res);
   });
   return new Promise(resolve => server.listen(o.port || 0, '127.0.0.1', () => {
-    resolve({ server, store, env, setNow: fn => { clockRef.fn = fn; }, port: server.address().port, close: () => new Promise(r => server.close(r)) });
+    resolve({ server, store, env, setBuild: v => { buildRef.v = v; }, setNow: fn => { clockRef.fn = fn; }, port: server.address().port, close: () => new Promise(r => server.close(r)) });
   }));
 }
 

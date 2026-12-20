@@ -72,6 +72,8 @@
   var offline = false;
   var busy = {};           // agent buttons that are waiting for an answer
   var inflight = 0;        // requests that change things
+  var updateReady = false; // a newer version of the app is on the server
+  var myBuild = window.__BUILD__ || '';
 
   function readToken() { try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function writeToken(t) {
@@ -104,6 +106,22 @@
     return { pass: false };
   }
   function needsYou(e) { return !(gate(e, 'ok').pass && gate(e, 'same').pass); }
+
+  /* Compares the version this page was built from with the one on the server. */
+  function checkUpdate() {
+    if (!myBuild || updateReady) return Promise.resolve();
+    return window.fetch('/version.json', { cache: 'no-store' }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (b) {
+      if (b && b.v && b.v !== myBuild) { updateReady = true; if (!typing()) render(); }
+    }).catch(function () { /* offline: try again next time */ });
+  }
+
+  function updateBanner() {
+    return updateReady
+      ? '<div class="banner update" role="status"><span>A new version is ready.</span><button class="btn small primary" type="button" data-reload="1">Reload</button></div>'
+      : '';
+  }
 
   function typing() {
     var a = document.activeElement;
@@ -447,14 +465,14 @@
     if (!token || !state) {
       pause.hidden = true;
       tabs.innerHTML = '';
-      main.innerHTML = token ? '<div class="empty"><b>Opening the factory</b>One moment.</div>' + (offline ? '<div class="banner stop" role="status">Cannot reach the server. Check your connection.</div>' : '') : viewLogin();
+      main.innerHTML = updateBanner() + (token ? '<div class="empty"><b>Opening the factory</b>One moment.</div>' + (offline ? '<div class="banner stop" role="status">Cannot reach the server. Check your connection.</div>' : '') : viewLogin());
       document.title = 'Reelworks';
       return;
     }
     pause.hidden = false;
 
     var views = { approve: viewApprove, topics: viewTopics, scripts: viewScripts, calendar: viewCalendar, report: viewReport };
-    var banners = '';
+    var banners = updateBanner();
     if (offline) banners += '<div class="banner stop" role="status">Cannot reach the server. You are looking at the last saved view.</div>';
     if (state.paused) banners += '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>';
     if (notice) banners += '<div class="banner ' + (notice.bad ? 'stop' : 'note') + '" role="status">' + esc(notice.text) + '</div>';
@@ -475,7 +493,8 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-reload],#pause');
+    if (el && el.hasAttribute('data-reload')) { window.location.reload(); return; }
     if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
     if (el.hasAttribute('data-tab')) {
@@ -556,10 +575,12 @@
   if (TABS.some(function (t) { return t.id === fromHash; })) tab = fromHash;
   render();
   refresh();
+  checkUpdate();
   setInterval(function () { if (!document.hidden) refresh(); }, 20000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  setInterval(function () { if (!document.hidden) checkUpdate(); }, 120000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(); checkUpdate(); } });
   window.__reelworks = {
-    get state() { return state; }, refresh: refresh, run: run, render: render,
+    get state() { return state; }, refresh: refresh, checkUpdate: checkUpdate, run: run, render: render,
     setTab: function (t) { tab = t; render(); }
   };
 })();

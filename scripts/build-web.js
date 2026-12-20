@@ -14,4 +14,9 @@ files.forEach(f => {
   if (!fs.existsSync(from)) throw new Error('Missing file: ' + f);
   fs.copyFileSync(from, path.join(out, f));
 });
-console.log('Copied ' + files.length + ' files to www/');
+
+/* A build id the page can compare against. Vercel provides the commit; otherwise use the time. */
+const id = String(process.env.VERCEL_GIT_COMMIT_SHA || Date.now()).slice(0, 12);
+fs.writeFileSync(path.join(out, 'build.js'), 'window.__BUILD__ = ' + JSON.stringify(id) + ';\n');
+fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ v: id }) + '\n');
+console.log('Copied ' + files.length + ' files to www/ (build ' + id + ')');
