@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Reelworks</title>
+  <meta name="description" content="Run a YouTube channel with a team of AI agents. You approve every upload.">
+  <meta name="theme-color" content="#edeff3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1522" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Reelworks">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <rect width="34" height="34" rx="9" fill="currentColor"/>
+        <circle cx="10" cy="17" r="3.4" fill="#1da463"/>
+        <circle cx="17" cy="17" r="3.4" fill="#e8a21f"/>
+        <circle cx="24" cy="17" r="3.4" fill="#cf3a2f"/>
+      </svg>
+      <div><b>Reelworks</b><small id="now"></small></div>
+    </div>
+    <button class="pause" id="pause" type="button" aria-pressed="false"><i class="dot"></i><span>Running. Pause</span></button>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="Sections"></nav>
+  <main id="main" tabindex="-1"></main>
+  <noscript><p style="padding:16px">Reelworks needs JavaScript to run.</p></noscript>
+  <script src="gates.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

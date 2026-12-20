@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Reelworks</string>
+    <string name="title_activity_main">Reelworks</string>
+    <string name="package_name">app.reelworks.dashboard</string>
+    <string name="custom_url_scheme">app.reelworks.dashboard</string>
+</resources>

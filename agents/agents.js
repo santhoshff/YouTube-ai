@@ -1,0 +1,314 @@
+/*
+ * agents.js: the thinking agents of the YouTube factory.
+ *
+ * The rules that matter are enforced HERE, in code, not just asked of the model:
+ *   - Research: a topic only survives if it cites a link that WE supplied. The counts
+ *     (stories, sites, recent) and the score are computed from those links, never taken
+ *     from the model. No link, no topic.
+ *   - Script: exactly 3 short hooks, a 35 to 60 second script, a caption. Any sentence with a
+ *     number that is not in the source text gets [CHECK] added by code.
+ *   - Title: three titles under 70 characters that are about the video.
+ *   - Insights: views against the channel's own average, lessons only from 3 or more
+ *     videos of one kind, all worked out in code.
+ *
+ * The Gemini key is read from the environment (GEMINI_API_KEY). It is never written to a
+ * file and never put in an error message.
+ *
+ * Not yet run against the real Gemini service: that needs the key. Everything else is
+ * tested with a fake service in agents.test.js.
+ */
+'use strict';
+
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
+
+/* ---------- small helpers ---------- */
+
+function wordCount(s) { return String(s || '').trim().split(/\s+/).filter(Boolean).length; }
+
+function normUrl(u) {
+  try {
+    const x = new URL(String(u).trim());
+    if (x.protocol !== 'https:') return null;
+    x.hash = '';
+    let s = x.toString();
+    if (s.endsWith('/')) s = s.slice(0, -1);
+    return s;
+  } catch (e) { return null; }
+}
+
+function hostOf(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+
+function numbersIn(text) {
+  const found = String(text || '').match(/\d[\d,]*(?:\.\d+)?/g) || [];
+  return found.map(n => n.replace(/,/g, ''));
+}
+
+function sentences(text) {
+  return String(text || '').split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+}
+
+function significantWords(text) {
+  return new Set((String(text || '').toLowerCase().match(/[a-z]{4,}/g) || []));
+}
+
+/* ---------- Gemini ---------- */
+
+class GeminiError extends Error {}
+
+async function callGemini(opts) {
+  const { apiKey, system, user, model = DEFAULT_MODEL, temperature = 0.7, timeoutMs = 30000 } = opts;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  if (!apiKey) throw new GeminiError('GEMINI_API_KEY is not set.');
+
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ text: user }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature }
+  });
+
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+        signal: ctl.signal
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      if (attempt === 0) { await sleep(1500); continue; }
+      throw new GeminiError('Could not reach Gemini (' + (e.name === 'AbortError' ? 'timed out' : 'network error') + ').');
+    }
+    clearTimeout(timer);
+    lastStatus = res.status;
+    if (res.ok) {
+      const data = await res.json();
+      const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+      const text = parts && parts.map(p => p.text || '').join('');
+      if (!text) throw new GeminiError('Gemini returned no text.');
+      return text;
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt === 0) { await sleep(2000); continue; }
+    break;
+  }
+  const hint = lastStatus === 400 || lastStatus === 403 ? ' Check the key and the model name.' : '';
+  throw new GeminiError('Gemini answered with status ' + lastStatus + '.' + hint);
+}
+
+function parseJson(text) {
+  const t = String(text).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try { return JSON.parse(t); } catch (e) { return undefined; }
+}
+
+/* Ask, check, and if the answer breaks a rule, ask again once with the broken rules listed. */
+async function runAgent(def, input, opts) {
+  const maxTries = (opts && opts.maxTries) || 2;
+  let feedback = [];
+  let last = null;
+  for (let i = 0; i < maxTries; i++) {
+    let user = def.prompt(input);
+    if (feedback.length) {
+      user += '\n\nYour last answer broke these rules. Answer again and fix every one:\n- ' + feedback.join('\n- ');
+    }
+    const text = await callGemini(Object.assign({}, opts, { system: def.system, user, temperature: def.temperature }));
+    const raw = parseJson(text);
+    if (raw === undefined) { feedback = ['The answer was not valid JSON. Return only the JSON object.']; continue; }
+    const res = def.validate(raw, input);
+    last = res;
+    if (res.ok) return Object.assign({ tries: i + 1 }, res);
+    feedback = res.errors;
+  }
+  return { ok: false, tries: maxTries, errors: feedback, last };
+}
+
+/* ---------- research agent ---------- */
+
+/* score out of 100, from counts we can check:
+   12 per story, 8 per different site, 10 per story from the last 24 hours */
+function scoreTopic(stories, sites, recent) {
+  return Math.min(100, stories * 12 + sites * 8 + recent * 10);
+}
+
+const research = {
+  temperature: 0.4,
+  system:
+    'You are the research agent for a YouTube channel. You choose video topics only from the sources you are given. ' +
+    'You never invent a source or a link. Cite sources by copying their url exactly. ' +
+    'Answer with JSON only: {"topics":[{"title":string,"why":string,"urls":[string]}]}. ' +
+    'Give at most 5 topics. "title" is a plain video idea under 80 characters. "why" is one sentence on why viewers care. ' +
+    '"urls" lists every given source that supports the topic. Skip topics the channel already covered.',
+  prompt(input) {
+    return 'Channel niche: ' + input.niche + '\n' +
+      'Already covered: ' + JSON.stringify(input.covered || []) + '\n' +
+      'Sources you may use (copy urls exactly):\n' + JSON.stringify(input.sources, null, 1);
+  },
+  validate(raw, input) {
+    const list = Array.isArray(raw) ? raw : raw && raw.topics;
+    if (!Array.isArray(list)) return { ok: false, errors: ['Return {"topics":[...]}.'] };
+    const now = (input.now || new Date()).getTime();
+    const given = new Map();
+    (input.sources || []).forEach(s => { const k = normUrl(s.url); if (k) given.set(k, s); });
+    const covered = new Set((input.covered || []).map(t => String(t).trim().toLowerCase()));
+    const topics = [], dropped = [], seen = new Set();
+
+    list.forEach(t => {
+      const title = String((t && t.title) || '').trim();
+      if (!title) { dropped.push({ title: '(empty)', reason: 'no title' }); return; }
+      if (title.length > 80) { dropped.push({ title, reason: 'title longer than 80 characters' }); return; }
+      if (covered.has(title.toLowerCase()) || seen.has(title.toLowerCase())) { dropped.push({ title, reason: 'already covered' }); return; }
+      const urls = [...new Set((Array.isArray(t.urls) ? t.urls : []).map(normUrl).filter(u => u && given.has(u)))];
+      if (!urls.length) { dropped.push({ title, reason: 'no source link from the supplied list' }); return; }
+      const sites = new Set(urls.map(hostOf)).size;
+      const recent = urls.filter(u => {
+        const at = given.get(u).publishedAt ? new Date(given.get(u).publishedAt).getTime() : NaN;
+        return Number.isFinite(at) && now - at >= 0 && now - at <= 24 * 3600000;
+      }).length;
+      seen.add(title.toLowerCase());
+      topics.push({
+        title, why: String(t.why || '').trim(), urls,
+        stories: urls.length, sites, recent,
+        score: scoreTopic(urls.length, sites, recent),
+        basis: urls.length + (urls.length === 1 ? ' story on ' : ' stories on ') + sites + (sites === 1 ? ' site' : ' sites') +
+          ', ' + recent + ' in the last 24 hours'
+      });
+    });
+    topics.sort((a, b) => b.score - a.score);
+    if (!topics.length) return { ok: false, errors: ['Every topic needs at least one url copied from the given sources.'], dropped };
+    return { ok: true, value: topics.slice(0, 5), dropped };
+  }
+};
+
+/* ---------- script agent ---------- */
+
+const script = {
+  temperature: 0.8,
+  system:
+    'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
+    'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the voice of the example scripts if given. ' +
+    'Answer with JSON only: {"hooks":[string,string,string],"script":string,"caption":string}. ' +
+    'Exactly 3 hooks, each 12 words or fewer: one question, one bold claim, one that starts with the result. ' +
+    '"script" is 90 to 170 words and works after any of the hooks. "caption" is under 300 characters.',
+  prompt(input) {
+    return 'Topic: ' + input.topic + '\n' +
+      (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
+      'Source text (the only facts you may use):\n' + input.sourceText;
+  },
+  validate(raw, input) {
+    const errors = [];
+    const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
+    if (hooks.length !== 3) errors.push('Give exactly 3 hooks.');
+    hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
+    const body = String((raw && raw.script) || '').trim();
+    const words = wordCount(body);
+    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    const caption = String((raw && raw.caption) || '').trim();
+    if (!caption) errors.push('The caption is empty.');
+    if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
+    if (errors.length) return { ok: false, errors };
+
+    const known = new Set(numbersIn(input.sourceText));
+    const flagged = [];
+    const checked = sentences(body).map(s => {
+      const missing = numbersIn(s).filter(n => !known.has(n));
+      if (missing.length && !/\[CHECK\]/.test(s)) { flagged.push({ sentence: s, numbers: missing }); return s + ' [CHECK]'; }
+      return s;
+    }).join(' ');
+    return { ok: true, value: { hooks, script: checked, caption, flagged, needsCheck: flagged.length > 0 } };
+  }
+};
+
+/* ---------- title and thumbnail agent ---------- */
+
+const title = {
+  temperature: 0.8,
+  system:
+    'You write YouTube titles and a thumbnail brief. The title must be about what the video really shows. ' +
+    'No promise the script does not keep. Answer with JSON only: ' +
+    '{"titles":[string,string,string],"thumbnail":string,"description":string}. ' +
+    'Each title is 70 characters or fewer. "thumbnail" is one sentence under 200 characters naming what is in the picture and the 3 words on it. ' +
+    '"description" is 2 or 3 sentences.',
+  prompt(input) { return 'Topic: ' + input.topic + '\nScript:\n' + input.script; },
+  validate(raw, input) {
+    const errors = [];
+    const titles = Array.isArray(raw && raw.titles) ? raw.titles.map(t => String(t).trim()).filter(Boolean) : [];
+    if (titles.length !== 3) errors.push('Give exactly 3 titles.');
+    const about = significantWords(input.topic + ' ' + input.script);
+    titles.forEach((t, i) => {
+      if (t.length > 70) errors.push('Title ' + (i + 1) + ' is longer than 70 characters.');
+      const letters = t.replace(/[^A-Za-z]/g, '');
+      if (letters.length > 6 && letters === letters.toUpperCase()) errors.push('Title ' + (i + 1) + ' is all capitals.');
+      const mine = significantWords(t);
+      if (![...mine].some(w => about.has(w))) errors.push('Title ' + (i + 1) + ' shares no word with the topic or script.');
+    });
+    const thumb = String((raw && raw.thumbnail) || '').trim();
+    if (!thumb) errors.push('The thumbnail brief is empty.');
+    if (thumb.length > 200) errors.push('The thumbnail brief is longer than 200 characters.');
+    const description = String((raw && raw.description) || '').trim();
+    if (!description) errors.push('The description is empty.');
+    if (errors.length) return { ok: false, errors };
+    return { ok: true, value: { titles, thumbnail: thumb, description } };
+  }
+};
+
+/* ---------- insights (SEO agent's numbers, no model needed) ---------- */
+
+/* videos: [{id, kind, views, postedAt}] with views counted at the same age.
+   Returns each video as a multiple of the channel average, and a lesson only when
+   3 or more videos of one kind average 1.5x or more. Best hour needs the last 10 videos. */
+function computeInsights(videos) {
+  const list = (videos || []).filter(v => Number.isFinite(v.views) && v.views >= 0);
+  if (list.length < 3) return { ready: false, reason: 'Needs at least 3 posted videos.' };
+  const avg = list.reduce((s, v) => s + v.views, 0) / list.length;
+  if (avg === 0) return { ready: false, reason: 'No views yet.' };
+  const rows = list.map(v => Object.assign({}, v, { times: v.views / avg }));
+
+  const byKind = {};
+  rows.forEach(r => { (byKind[r.kind] = byKind[r.kind] || []).push(r.times); });
+  let best = null;
+  Object.keys(byKind).forEach(k => {
+    const a = byKind[k];
+    if (a.length < 3) return;
+    const mean = a.reduce((s, x) => s + x, 0) / a.length;
+    if (!best || mean > best.mean) best = { kind: k, mean, count: a.length };
+  });
+  const lesson = best && best.mean >= 1.5 ? best : null;
+
+  const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
+  let bestHour = null;
+  if (recent.length >= 10) {
+    const hours = {};
+    recent.forEach(r => { const h = new Date(r.postedAt).getHours(); (hours[h] = hours[h] || []).push(r.times); });
+    Object.keys(hours).forEach(h => {
+      const a = hours[h];
+      const mean = a.reduce((s, x) => s + x, 0) / a.length;
+      if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
+    });
+  }
+  return { ready: true, average: avg, rows, lesson, bestHour };
+}
+
+/* ---------- the whole thing, one call each ---------- */
+
+const AGENTS = { research, script, title };
+
+function makeApi(options) {
+  const base = Object.assign({ apiKey: process.env.GEMINI_API_KEY }, options);
+  return {
+    research: input => runAgent(research, input, base),
+    script: input => runAgent(script, input, base),
+    title: input => runAgent(title, input, base)
+  };
+}
+
+module.exports = {
+  AGENTS, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
+  _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson }
+};

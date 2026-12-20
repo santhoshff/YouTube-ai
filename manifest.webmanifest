@@ -1,0 +1,12 @@
+{
+  "name": "Reelworks",
+  "short_name": "Reelworks",
+  "description": "Run a YouTube channel with a team of AI agents. You approve every upload.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#edeff3",
+  "theme_color": "#edeff3",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
