@@ -1,5 +1,9 @@
 {
   "appId": "app.reelworks.dashboard",
   "appName": "Reelworks",
-  "webDir": "www"
+  "webDir": "www",
+  "server": {
+    "url": "https://reelworks-teal.vercel.app",
+    "cleartext": false
+  }
 }
