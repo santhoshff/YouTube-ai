@@ -59,6 +59,27 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     const t = await A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 429 }, '{"ok":true}'], log)));
     assert.strictEqual(t, '{"ok":true}'); assert.strictEqual(log.length, 2);
   });
+  await test('a retired model (404) falls back to the next model and works', async () => {
+    const log = [];
+    const t = await A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 404 }, '{"ok":true}'], log)));
+    assert.strictEqual(t, '{"ok":true}');
+    assert.strictEqual(log.length, 2);
+    assert.ok(log[0].url.indexOf(A.DEFAULT_MODEL) > -1 && log[1].url.indexOf(A.DEFAULT_MODEL) < 0, 'second call uses a different model');
+  });
+  await test('every model missing gives one clear message and no key', async () => {
+    const log = [];
+    try { await A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 404 }], log))); assert.fail('should throw'); }
+    catch (e) { assert.ok(/404/.test(e.message) && /GEMINI_MODEL/.test(e.message) && !e.message.includes(KEY)); assert.strictEqual(log.length, 3); }
+  });
+  await test('an explicit model is used alone and never swapped', async () => {
+    const log = [];
+    await assert.rejects(() => A.callGemini(Object.assign({ system: 's', user: 'u', model: 'my-model' }, opts([{ status: 404 }], log))), /404/);
+    assert.strictEqual(log.length, 1);
+  });
+  await test('thinking parts are left out of the answer', async () => {
+    const f = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'secret thoughts', thought: true }, { text: '{"a":1}' }] } }] }) });
+    assert.strictEqual(await A.callGemini({ apiKey: KEY, system: 's', user: 'u', fetchImpl: f }), '{"a":1}');
+  });
   await test('does not retry on 400', async () => {
     const log = [];
     await assert.rejects(() => A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 400 }, '{}'], log))), /400/);

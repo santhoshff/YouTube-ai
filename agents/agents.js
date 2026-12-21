@@ -19,7 +19,9 @@
  */
 'use strict';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+// "-latest" always points at the newest flash model, so it keeps working when a version is retired.
+const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash-lite'];
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
 /* ---------- small helpers ---------- */
@@ -59,10 +61,12 @@ function significantWords(text) {
 class GeminiError extends Error {}
 
 async function callGemini(opts) {
-  const { apiKey, system, user, model = DEFAULT_MODEL, temperature = 0.7, timeoutMs = 30000 } = opts;
+  const { apiKey, system, user, temperature = 0.7, timeoutMs = 30000 } = opts;
   const fetchImpl = opts.fetchImpl || fetch;
   const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
   if (!apiKey) throw new GeminiError('GEMINI_API_KEY is not set.');
+  // A model that Google has retired answers 404. Then we try the next one instead of failing.
+  const models = opts.model ? [opts.model] : [DEFAULT_MODEL].concat(FALLBACK_MODELS.filter(m => m !== DEFAULT_MODEL));
 
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
@@ -71,35 +75,39 @@ async function callGemini(opts) {
   });
 
   let lastStatus = 0;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    let res;
-    try {
-      res = await fetchImpl(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        body,
-        signal: ctl.signal
-      });
-    } catch (e) {
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetchImpl(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+          body,
+          signal: ctl.signal
+        });
+      } catch (e) {
+        clearTimeout(timer);
+        if (attempt === 0) { await sleep(1500); continue; }
+        throw new GeminiError('Could not reach Gemini (' + (e.name === 'AbortError' ? 'timed out' : 'network error') + ').');
+      }
       clearTimeout(timer);
-      if (attempt === 0) { await sleep(1500); continue; }
-      throw new GeminiError('Could not reach Gemini (' + (e.name === 'AbortError' ? 'timed out' : 'network error') + ').');
+      lastStatus = res.status;
+      if (res.ok) {
+        const data = await res.json();
+        const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+        const text = parts && parts.filter(p => !p.thought).map(p => p.text || '').join('');
+        if (!text) throw new GeminiError('Gemini returned no text.');
+        return text;
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt === 0) { await sleep(2000); continue; }
+      break;
     }
-    clearTimeout(timer);
-    lastStatus = res.status;
-    if (res.ok) {
-      const data = await res.json();
-      const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-      const text = parts && parts.map(p => p.text || '').join('');
-      if (!text) throw new GeminiError('Gemini returned no text.');
-      return text;
-    }
-    if ((res.status === 429 || res.status >= 500) && attempt === 0) { await sleep(2000); continue; }
-    break;
+    if (lastStatus !== 404) break;
   }
-  const hint = lastStatus === 400 || lastStatus === 403 ? ' Check the key and the model name.' : '';
+  const hint = lastStatus === 404 ? ' The model name is not available any more. Set GEMINI_MODEL.'
+    : lastStatus === 400 || lastStatus === 403 ? ' Check the key and the model name.' : '';
   throw new GeminiError('Gemini answered with status ' + lastStatus + '.' + hint);
 }
 
