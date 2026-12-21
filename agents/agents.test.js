@@ -100,6 +100,26 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(JSON.parse(log[0].init.body).generationConfig.thinkingConfig);
     assert.ok(!JSON.parse(log[1].init.body).generationConfig.thinkingConfig);
   });
+  await test('an overloaded model (503) or a slow one hands over to the next model', async () => {
+    const log = [];
+    const t = await A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 503 }, { throws: Object.assign(new Error('x'), { name: 'AbortError' }) }, '{"ok":2}'], log)));
+    assert.strictEqual(t, '{"ok":2}');
+    assert.strictEqual(log.length, 3);
+    assert.strictEqual(new Set(log.map(l => l.url)).size, 3, 'three different models');
+  });
+  await test('when every model is busy the message says so and the call count is bounded', async () => {
+    const log = [];
+    try { await A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 503 }], log))); assert.fail('should throw'); }
+    catch (e) { assert.ok(/503/.test(e.message) && /busy/.test(e.message)); assert.strictEqual(log.length, 3); }
+  });
+  await test('the whole call respects its time budget', async () => {
+    const log = [];
+    const slow = async (url, init) => { log.push(url); await new Promise((r, j) => init.signal.addEventListener('abort', () => j(Object.assign(new Error('a'), { name: 'AbortError' })))); };
+    const t0 = Date.now();
+    await assert.rejects(() => A.callGemini({ apiKey: KEY, system: 's', user: 'u', fetchImpl: slow, sleep: async () => {}, timeoutMs: 3000, budgetMs: 3500 }), /timed out/);
+    assert.ok(Date.now() - t0 < 8000, 'stopped within the budget, not after every model timed out');
+    assert.ok(log.length <= 2);
+  });
   await test('does not retry on 400', async () => {
     const log = [];
     await assert.rejects(() => A.callGemini(Object.assign({ system: 's', user: 'u' }, Object.assign(opts([{ status: 400 }, '{}'], log), { model: 'my-old-model' }))), /400/);

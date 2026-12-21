@@ -19,9 +19,10 @@
  */
 'use strict';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+// gemini-3.5-flash-lite answered in about 3 seconds on the live check; gemini-3.5-flash took about 20.
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 // "-latest" always points at the newest flash model, so it keeps working when a version is retired.
-const FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash-lite'];
+const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-flash-latest'];
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
 /* ---------- small helpers ---------- */
@@ -71,55 +72,67 @@ function generationConfig(model, temperature, thinking) {
 }
 
 async function callGemini(opts) {
-  const { apiKey, system, user, temperature = 0.7, timeoutMs = 45000 } = opts;
+  const { apiKey, system, user, temperature = 0.7, timeoutMs = 22000, budgetMs = 50000 } = opts;
   const fetchImpl = opts.fetchImpl || fetch;
   const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
   if (!apiKey) throw new GeminiError('GEMINI_API_KEY is not set.');
-  // A model that Google has retired answers 404. Then we try the next one instead of failing.
+  // If a model is retired (404), overloaded (429, 5xx) or too slow, we move on to the next one.
+  // The whole call stays inside budgetMs so the server function is never cut off mid-answer.
   const models = opts.model ? [opts.model] : [DEFAULT_MODEL].concat(FALLBACK_MODELS.filter(m => m !== DEFAULT_MODEL));
+  const deadline = Date.now() + budgetMs;
   const bodyFor = (model, thinking) => JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: user }] }],
     generationConfig: generationConfig(model, temperature, thinking)
   });
 
-  let lastStatus = 0;
-  for (const model of models) {
+  let lastStatus = 0, lastNet = '';
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi];
+    if (mi > 0 && deadline - Date.now() < 4000) break;
+    const rounds = models.length === 1 ? 2 : 1; // a single chosen model gets one retry
     let thinking = true;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), timeoutMs);
-      let res;
-      try {
-        res = await fetchImpl(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-          body: bodyFor(model, thinking),
-          signal: ctl.signal
-        });
-      } catch (e) {
+    for (let round = 0; round < rounds; round++) {
+      for (let pass = 0; pass < 2; pass++) { // the second pass only drops the thinking setting
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), Math.max(3000, Math.min(timeoutMs, deadline - Date.now())));
+        let res;
+        try {
+          res = await fetchImpl(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+            body: bodyFor(model, thinking),
+            signal: ctl.signal
+          });
+        } catch (e) {
+          clearTimeout(timer);
+          lastStatus = 0; lastNet = e && e.name === 'AbortError' ? 'timed out' : 'network error';
+          break;
+        }
         clearTimeout(timer);
-        if (attempt === 0) { await sleep(1500); continue; }
-        throw new GeminiError('Could not reach Gemini (' + (e.name === 'AbortError' ? 'timed out' : 'network error') + ').');
+        lastStatus = res.status;
+        if (res.ok) {
+          const data = await res.json();
+          const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+          const text = parts && parts.filter(p => !p.thought).map(p => p.text || '').join('');
+          if (!text) { lastStatus = 200; lastNet = 'empty'; break; }
+          return text;
+        }
+        if (res.status === 400 && thinking && isGemini3(model)) { thinking = false; continue; }
+        break;
       }
-      clearTimeout(timer);
-      lastStatus = res.status;
-      if (res.ok) {
-        const data = await res.json();
-        const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-        const text = parts && parts.filter(p => !p.thought).map(p => p.text || '').join('');
-        if (!text) throw new GeminiError('Gemini returned no text.');
-        return text;
-      }
-      // a model that does not know the thinking setting answers 400: ask again without it
-      if (res.status === 400 && thinking && isGemini3(model)) { thinking = false; attempt--; continue; }
-      if ((res.status === 429 || res.status >= 500) && attempt === 0) { await sleep(2000); continue; }
-      break;
+      const again = lastStatus === 0 || lastStatus === 429 || lastStatus >= 500;
+      if (!again || round + 1 >= rounds) break;
+      await sleep(1500);
     }
-    if (lastStatus !== 404) break;
+    const next = lastStatus === 0 || lastStatus === 404 || lastStatus === 429 || lastStatus >= 500 || lastNet === 'empty';
+    if (!next) break;
   }
+  if (lastStatus === 0) throw new GeminiError('Could not reach Gemini (' + lastNet + ').');
+  if (lastNet === 'empty' && lastStatus === 200) throw new GeminiError('Gemini returned no text.');
   const hint = lastStatus === 404 ? ' The model name is not available any more. Set GEMINI_MODEL.'
-    : lastStatus === 400 || lastStatus === 403 ? ' Check the key and the model name.' : '';
+    : lastStatus === 400 || lastStatus === 403 ? ' Check the key and the model name.'
+    : lastStatus === 429 || lastStatus === 503 ? ' Google says it is busy. Try again in a minute.' : '';
   throw new GeminiError('Gemini answered with status ' + lastStatus + '.' + hint);
 }
 
@@ -133,12 +146,16 @@ async function runAgent(def, input, opts) {
   const maxTries = (opts && opts.maxTries) || 2;
   let feedback = [];
   let last = null;
+  const started = Date.now();
+  const totalMs = (opts && opts.totalMs) || 54000; // stay inside the server function's 60 seconds
   for (let i = 0; i < maxTries; i++) {
+    const left = totalMs - (Date.now() - started);
+    if (i > 0 && left < 8000) break;
     let user = def.prompt(input);
     if (feedback.length) {
       user += '\n\nYour last answer broke these rules. Answer again and fix every one:\n- ' + feedback.join('\n- ');
     }
-    const text = await callGemini(Object.assign({}, opts, { system: def.system, user, temperature: def.temperature }));
+    const text = await callGemini(Object.assign({}, opts, { system: def.system, user, temperature: def.temperature, budgetMs: Math.min((opts && opts.budgetMs) || 50000, left) }));
     const raw = parseJson(text);
     if (raw === undefined) { feedback = ['The answer was not valid JSON. Return only the JSON object.']; continue; }
     const res = def.validate(raw, input);
