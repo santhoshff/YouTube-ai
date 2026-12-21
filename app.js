@@ -10,6 +10,7 @@
   var MIN = 60000;
   var TABS = [
     { id: 'approve', label: 'Approve', icon: 'check' },
+    { id: 'office', label: 'Office', icon: 'office' },
     { id: 'topics', label: 'Topics', icon: 'spark' },
     { id: 'scripts', label: 'Scripts', icon: 'page' },
     { id: 'calendar', label: 'Calendar', icon: 'cal' },
@@ -41,7 +42,8 @@
     spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
     page: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 13h5M9.5 16.5h5"/>',
     cal: '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
-    chart: '<path d="M5 19.5V11M12 19.5V5M19 19.5v-6"/>'
+    chart: '<path d="M5 19.5V11M12 19.5V5M19 19.5v-6"/>',
+    office: '<path d="M4 20.5V9.5L12 4l8 5.5v11"/><path d="M9.5 20.5v-6h5v6M3 20.5h18"/>'
   };
   function icon(name) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + '</svg>';
@@ -79,6 +81,7 @@
   var say = { text: '', bad: false };
   var notice = null;       // a message shown at the top of the page: { text, bad }
   var tab = 'approve';
+  var previewAll = false;  // Office page: show every agent at work (a picture only)
   var offline = false;
   var busy = {};           // agent buttons that are waiting for an answer
   var inflight = 0;        // requests that change things
@@ -456,6 +459,56 @@
   }
 
 
+  /* ---------- the office ---------- */
+
+  function viewOffice() {
+    var h = '<div class="page-head"><h1>Office</h1><p class="lede">Evening shift. Agents that are built sit at their desks and work. The rest are standing by.</p></div>';
+    h += '<section class="section" aria-labelledby="offh"><h2 id="offh">Who is at work</h2><div class="card"><ul class="team">' +
+      TEAM.map(function (t) {
+        var built = t[2] === 'Ready';
+        return '<li><div><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div><span class="' + (built ? 'at-work' : '') + '">' +
+          (built ? 'At work' : (previewAll ? 'Preview only' : 'Standing by')) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<div class="actions"><button class="btn small" type="button" data-preview="1" aria-pressed="' + (previewAll ? 'true' : 'false') + '">' +
+      (previewAll ? 'Stop the preview' : 'Preview: everyone at work') + '</button></div>' +
+      '<p class="help">The preview only changes this picture. It does not start any agent.</p></div></section>';
+    return h;
+  }
+
+  var mountedOffice = false;
+  var failedOffice = false;
+  var loadingOffice = false;
+
+  /* The office scene is a separate file, fetched the first time you open the page. */
+  function loadOffice() {
+    if (window.ReelworksOffice || loadingOffice) return;
+    loadingOffice = true;
+    var s = document.createElement('script');
+    s.type = 'module';
+    s.src = 'vendor/office3d.js';
+    s.onerror = function () { failedOffice = true; document.getElementById('officeHero').hidden = true; };
+    document.head.appendChild(s);
+  }
+
+  function syncOffice() {
+    var hero = document.getElementById('officeHero');
+    var show = !!(token && state && tab === 'office' && !failedOffice);
+    hero.hidden = !show;
+    if (!show) return;
+    var stage = document.getElementById('stageOffice');
+    if (!window.ReelworksOffice) loadOffice();
+    else if (!mountedOffice) {
+      mountedOffice = window.ReelworksOffice.mount(stage, function () { failedOffice = true; hero.hidden = true; });
+    }
+    var at = TEAM.map(function (t) { return t[2] === 'Ready' || previewAll; });
+    if (window.ReelworksOffice) window.ReelworksOffice.update({ agents: TEAM.map(function (t) { return t[2] === 'Ready'; }), preview: previewAll });
+    var n = at.filter(Boolean).length;
+    stage.setAttribute('aria-label', '3D view of the office in the evening. ' + n + ' of 7 agents at work. ' +
+      TEAM.map(function (t, i) { return t[0] + (at[i] ? ' is at work' : ' is standing by'); }).join(', ') + '.');
+    document.getElementById('capOffice').textContent = n + ' of 7 agents at work.' + (previewAll ? ' Preview is on.' : '') + ' Drag to look around.';
+  }
+  window.addEventListener('reelworksoffice', function () { if (state) syncOffice(); });
+
   /* ---------- the 3D factory ---------- */
 
   var mounted3d = false;
@@ -502,6 +555,7 @@
 
     if (!token || !state) {
       document.getElementById('hero3d').hidden = true;
+      document.getElementById('officeHero').hidden = true;
       pause.hidden = true;
       tabs.innerHTML = '';
       main.innerHTML = updateBanner() + (token ? '<div class="empty"><b>Opening the factory</b>One moment.</div>' + (offline ? '<div class="banner stop" role="status">Cannot reach the server. Check your connection.</div>' : '') : viewLogin());
@@ -510,8 +564,9 @@
     }
     pause.hidden = false;
     sync3d(now);
+    syncOffice();
 
-    var views = { approve: viewApprove, topics: viewTopics, scripts: viewScripts, calendar: viewCalendar, report: viewReport };
+    var views = { approve: viewApprove, office: viewOffice, topics: viewTopics, scripts: viewScripts, calendar: viewCalendar, report: viewReport };
     var banners = updateBanner();
     if (offline) banners += '<div class="banner stop" role="status">Cannot reach the server. You are looking at the last saved view.</div>';
     if (state.paused) banners += '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>';
@@ -535,7 +590,7 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-reload],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-reload],[data-preview],#pause');
     if (el && el.hasAttribute('data-reload')) { window.location.reload(); return; }
     if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
@@ -548,6 +603,13 @@
       render();
       window.scrollTo(0, 0);
       document.getElementById('main').focus({ preventScroll: true });
+      return;
+    }
+    if (el.hasAttribute('data-preview')) {
+      previewAll = !previewAll;
+      render();
+      var pb = document.querySelector('[data-preview]');
+      if (pb) pb.focus({ preventScroll: true });
       return;
     }
     if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }

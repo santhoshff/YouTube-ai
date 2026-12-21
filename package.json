@@ -7,7 +7,7 @@
     "test": "node gates.test.js && node agents/agents.test.js && node lib/lib.test.js",
     "build:web": "node scripts/build-web.js",
     "sync": "npm run build:web && cap sync android",
-    "build:3d": "esbuild src/scene3d.js --bundle --minify --format=esm --target=es2020 --legal-comments=none --outfile=vendor/scene3d.js"
+    "build:3d": "rm -f vendor/*.js && esbuild src/scene3d.js src/office3d.js --bundle --splitting --minify --format=esm --target=es2020 --legal-comments=none --chunk-names=chunk-[hash] --outdir=vendor"
   },
   "dependencies": {
     "@capacitor/android": "9.2.0",

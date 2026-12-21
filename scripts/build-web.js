@@ -16,7 +16,7 @@ files.forEach(f => {
 });
 
 fs.mkdirSync(path.join(out, 'vendor'), { recursive: true });
-fs.copyFileSync(path.join(root, 'vendor', 'scene3d.js'), path.join(out, 'vendor', 'scene3d.js'));
+fs.readdirSync(path.join(root, 'vendor')).filter(f => f.endsWith('.js')).forEach(f => fs.copyFileSync(path.join(root, 'vendor', f), path.join(out, 'vendor', f)));
 fs.copyFileSync(path.join(root, 'vendor', 'THREE-LICENSE.txt'), path.join(out, 'vendor', 'THREE-LICENSE.txt'));
 
 /* A build id the page can compare against. Vercel provides the commit; otherwise use the time. */

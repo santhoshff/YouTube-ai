@@ -123,7 +123,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: var(--panel);
   border-top: 1px solid var(--line);
   padding-bottom: var(--sab);
@@ -407,6 +407,12 @@ mark { background: var(--hold-bg); color: var(--hold); border-radius: 4px; paddi
 .hero3d canvas:active { cursor: grabbing; }
 .hero-cap { padding: 0 16px 12px; font-size: 13px; color: var(--ink-2); text-align: center; margin-top: -6px; }
 @media (min-width: 700px) { .hero3d .stage { height: 300px; } }
+.hero3d.office { background: linear-gradient(180deg, #1b1840 0%, #3a2a5e 55%, #5a3a52 100%); border-color: rgba(255,255,255,.12); }
+.hero3d.office .stage { height: 400px; }
+.hero3d.office .hero-cap { color: #d9d4f0; }
+@media (min-width: 700px) { .hero3d.office .stage { height: 460px; } }
+.team .at-work { color: var(--go); font-weight: 650; }
+@media (max-width: 380px) { .tab { font-size: 11px; } }
 
 @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: none; } }
 main.enter > * { animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }

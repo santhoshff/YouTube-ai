@@ -8,13 +8,14 @@ import {
   SphereGeometry, CylinderGeometry, CircleGeometry, PlaneGeometry, MeshStandardMaterial, MeshBasicMaterial,
   HemisphereLight, DirectionalLight, CanvasTexture, SRGBColorSpace, AdditiveBlending
 } from 'three';
+import { createRobot } from './robot.js';
 
 const LAMP = { go: 0x1da463, hold: 0xe8a21f, stop: 0xcf3a2f, off: 0x55607a };
 const POD_COUNT = 7;
 
 const PALETTE = {
-  light: { plate: 0xffffff, base: 0xc9d1de, off: 0xaab3c4, head: 0xf4f6fa, ready: 0x1da463, housing: 0x16202f, visor: 0x0e1522, hemi: 1.7, sun: 2.3 },
-  dark: { plate: 0x24324d, base: 0x111a2b, off: 0x56658a, head: 0xc9d4e8, ready: 0x25b872, housing: 0x070b13, visor: 0x04070d, hemi: 1.3, sun: 1.9 }
+  light: { plate: 0xffffff, base: 0xc9d1de, housing: 0x16202f, hemi: 1.7, sun: 2.3 },
+  dark: { plate: 0x24324d, base: 0x111a2b, housing: 0x070b13, hemi: 1.3, sun: 1.9 }
 };
 
 function isDark() {
@@ -98,7 +99,6 @@ function mount(host, onFail) {
   const plateMat = std(0xffffff, 0.55);
   const baseMat = std(0xc9d1de, 0.7);
   const housingMat = std(0x16202f, 0.35, 0.1);
-  const visorMat = std(0x0e1522, 0.15, 0.2);
 
   // Platform: two stacked slabs so it reads as a thick tile.
   const platform = new Mesh(slab(10.4, 6.2, 0.9, 0.3, 0.07), plateMat);
@@ -118,40 +118,18 @@ function mount(host, onFail) {
     return m;
   };
 
-  // Seven agent pods.
+  // Seven agent robots (shared design, see robot.js).
   const pods = [];
   for (let i = 0; i < POD_COUNT; i++) {
-    const g = new Group();
+    const robot = createRobot(i);
+    const g = robot.group;
     const x = (i - (POD_COUNT - 1) / 2) * 1.38;
-    g.position.set(x, 0, -1.05);
-    const bodyMat = std(0xaab3c4, 0.42, 0.05);
-    const headMat = std(0xf4f6fa, 0.3, 0.02);
-    const eyeMat = new MeshStandardMaterial({ color: 0x222222, emissive: 0x55607a, emissiveIntensity: 0.7, roughness: 0.3 });
-    const foot = new Mesh(new CylinderGeometry(0.46, 0.5, 0.12, 36), bodyMat);
-    foot.position.y = 0.06;
-    const body = new Mesh(new CapsuleGeometry(0.3, 0.36, 10, 28), bodyMat);
-    body.position.y = 0.66;
-    const head = new Group();
-    head.position.y = 1.32;
-    const skull = new Mesh(new SphereGeometry(0.31, 36, 26), headMat);
-    const visor = new Mesh(new SphereGeometry(0.3, 28, 20), visorMat);
-    visor.scale.set(0.82, 0.5, 0.55);
-    visor.position.set(0, 0.02, 0.21);
-    const eyeL = new Mesh(new SphereGeometry(0.052, 16, 12), eyeMat);
-    const eyeR = new Mesh(new SphereGeometry(0.052, 16, 12), eyeMat);
-    eyeL.position.set(-0.1, 0.03, 0.4);
-    eyeR.position.set(0.1, 0.03, 0.4);
-    const stem = new Mesh(new CylinderGeometry(0.018, 0.018, 0.22, 10), headMat);
-    stem.position.y = 0.4;
-    const tip = new Mesh(new SphereGeometry(0.06, 16, 12), eyeMat);
-    tip.position.y = 0.54;
-    head.add(skull, visor, eyeL, eyeR, stem, tip);
-    g.add(foot, body, head);
-    if (i === 0) g.scale.setScalar(1.28); // the manager is a little bigger
-    else g.scale.setScalar(1.14);
+    const baseScale = i === 0 ? 0.95 : 0.84; // the manager is a little bigger
+    g.position.set(x, 0, -1.1);
+    g.scale.setScalar(baseScale);
     world.add(g);
-    blob(1.6, 1.6, x, -1.05);
-    pods.push({ g, head, bodyMat, headMat, eyeMat, ready: false, baseScale: i === 0 ? 1.28 : 1.14 });
+    blob(1.6, 1.6, x, -1.1);
+    pods.push({ g, robot, head: robot.head, ready: false, baseScale });
   }
 
   // Lamp board.
@@ -194,19 +172,13 @@ function mount(host, onFail) {
     plateMat.color.setHex(p.plate);
     baseMat.color.setHex(p.base);
     housingMat.color.setHex(p.housing);
-    visorMat.color.setHex(p.visor);
     hemi.intensity = p.hemi;
     sun.intensity = p.sun;
     pods.forEach(applyPod);
     dirty = true;
   }
   function applyPod(pod) {
-    const p = dark ? PALETTE.dark : PALETTE.light;
-    pod.bodyMat.color.setHex(pod.ready ? p.ready : p.off);
-    pod.headMat.color.setHex(p.head);
-    const eye = pod.ready ? LAMP.go : LAMP.off;
-    pod.eyeMat.emissive.setHex(eye);
-    pod.eyeMat.emissiveIntensity = pod.ready ? 1.3 : 0.35;
+    pod.robot.look(pod.ready, !!dark);
   }
 
   // ---- data from the app
@@ -275,9 +247,16 @@ function mount(host, onFail) {
     pods.forEach((p, i) => {
       const e = reduced ? 1 : easeOut((t - born - 0.15 - i * 0.09) / 0.7);
       p.g.scale.setScalar(Math.max(0.001, e) * p.baseScale);
-      p.g.position.y = (1 - e) * -0.9 + (reduced ? 0 : Math.sin(t * 1.3 + i * 0.8) * 0.035);
-      p.head.rotation.y = reduced ? 0 : Math.sin(t * 0.6 + i * 1.7) * 0.28;
-      p.head.rotation.z = reduced ? 0 : Math.sin(t * 0.9 + i) * 0.05;
+      p.g.position.y = (1 - e) * -0.9 + (reduced ? 0 : Math.sin(t * 1.3 + i * 0.8) * 0.03);
+      const r = p.robot;
+      r.head.rotation.y = reduced ? 0 : Math.sin(t * 0.6 + i * 1.7) * 0.3;
+      r.head.rotation.z = reduced ? 0 : Math.sin(t * 0.9 + i) * 0.05;
+      // ready robots give a small wave now and then; the others just breathe
+      const wave = !reduced && p.ready ? Math.max(0, Math.sin(t * 0.9 + i * 2.1)) : 0;
+      r.armR.shoulder.rotation.z = 0.12 + wave * 2.2;
+      r.armR.shoulder.rotation.x = 0;
+      r.armR.elbow.rotation.x = -wave * 0.3 + (wave > 0 ? Math.sin(t * 9 + i) * 0.35 * wave : 0);
+      r.armL.shoulder.rotation.z = -0.12 + (reduced ? 0 : Math.sin(t * 1.3 + i) * 0.03);
     });
     lamps.forEach((l, i) => {
       let pulse = 1;
