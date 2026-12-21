@@ -80,9 +80,29 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     const f = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'secret thoughts', thought: true }, { text: '{"a":1}' }] } }] }) });
     assert.strictEqual(await A.callGemini({ apiKey: KEY, system: 's', user: 'u', fetchImpl: f }), '{"a":1}');
   });
+  await test('Gemini 3 models get a low thinking level and no temperature', async () => {
+    const log = [];
+    await A.callGemini(Object.assign({ system: 's', user: 'u', model: 'gemini-3.5-flash' }, opts(['{}'], log)));
+    const cfg = JSON.parse(log[0].init.body).generationConfig;
+    assert.strictEqual(cfg.thinkingConfig.thinkingLevel, 'low');
+    assert.ok(!('temperature' in cfg));
+  });
+  await test('older models keep temperature and get no thinking level', async () => {
+    const log = [];
+    await A.callGemini(Object.assign({ system: 's', user: 'u', model: 'gemini-2.5-flash' }, opts(['{}'], log)));
+    const cfg = JSON.parse(log[0].init.body).generationConfig;
+    assert.ok('temperature' in cfg && !('thinkingConfig' in cfg));
+  });
+  await test('a 400 about thinking is retried once without it', async () => {
+    const log = [];
+    const t = await A.callGemini(Object.assign({ system: 's', user: 'u', model: 'gemini-3.5-flash' }, opts([{ status: 400 }, '{"ok":1}'], log)));
+    assert.strictEqual(t, '{"ok":1}');
+    assert.ok(JSON.parse(log[0].init.body).generationConfig.thinkingConfig);
+    assert.ok(!JSON.parse(log[1].init.body).generationConfig.thinkingConfig);
+  });
   await test('does not retry on 400', async () => {
     const log = [];
-    await assert.rejects(() => A.callGemini(Object.assign({ system: 's', user: 'u' }, opts([{ status: 400 }, '{}'], log))), /400/);
+    await assert.rejects(() => A.callGemini(Object.assign({ system: 's', user: 'u' }, Object.assign(opts([{ status: 400 }, '{}'], log), { model: 'my-old-model' }))), /400/);
     assert.strictEqual(log.length, 1);
   });
 
