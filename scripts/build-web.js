@@ -15,6 +15,10 @@ files.forEach(f => {
   fs.copyFileSync(from, path.join(out, f));
 });
 
+fs.mkdirSync(path.join(out, 'vendor'), { recursive: true });
+fs.copyFileSync(path.join(root, 'vendor', 'scene3d.js'), path.join(out, 'vendor', 'scene3d.js'));
+fs.copyFileSync(path.join(root, 'vendor', 'THREE-LICENSE.txt'), path.join(out, 'vendor', 'THREE-LICENSE.txt'));
+
 /* A build id the page can compare against. Vercel provides the commit; otherwise use the time. */
 const id = String(process.env.VERCEL_GIT_COMMIT_SHA || Date.now()).slice(0, 12);
 fs.writeFileSync(path.join(out, 'build.js'), 'window.__BUILD__ = ' + JSON.stringify(id) + ';\n');

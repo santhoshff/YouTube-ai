@@ -60,6 +60,16 @@
     return (g.id === 'running' || g.id === 'complete') ? 'stop' : 'hold';
   }
 
+  var TEAM = [
+    ['Manager', 'Phones you for approval', 'Voice call is not set up'],
+    ['Research', 'Finds topics and scores them', 'Ready'],
+    ['Source video', 'Picks the best parts of your clips', 'Not connected'],
+    ['Editor', 'Cuts, captions, sound', 'Not connected'],
+    ['Thumbnail and title', 'Writes the title, caption, thumbnail', 'Ready'],
+    ['SEO', 'Predicts reach, picks the time', 'Not connected'],
+    ['Uploader', 'Posts only after every gate passes', 'Not connected']
+  ];
+
   /* ---------- state and server ---------- */
 
   var state = null;        // the server's copy, or null before the first load
@@ -72,6 +82,7 @@
   var offline = false;
   var busy = {};           // agent buttons that are waiting for an answer
   var inflight = 0;        // requests that change things
+  var animateNext = true;  // play the entrance only when the page changes, not on every refresh
   var updateReady = false; // a newer version of the app is on the server
   var myBuild = window.__BUILD__ || '';
 
@@ -225,18 +236,9 @@
         return '<li><time datetime="' + esc(x.t) + '">' + esc(G.clock(new Date(x.t))) + '</time><span>' + esc(x.m) + '</span></li>';
       }).join('') + '</ul></div></section>';
 
-    var team = [
-      ['Manager', 'Phones you for approval', 'Voice call is not set up'],
-      ['Research', 'Finds topics and scores them', 'Ready'],
-      ['Source video', 'Picks the best parts of your clips', 'Not connected'],
-      ['Editor', 'Cuts, captions, sound', 'Not connected'],
-      ['Thumbnail and title', 'Writes the title, caption, thumbnail', 'Ready'],
-      ['SEO', 'Predicts reach, picks the time', 'Not connected'],
-      ['Uploader', 'Posts only after every gate passes', 'Not connected']
-    ];
     h += '<section class="section"><details class="card gates" data-key="team"' + (openKeys.team ? ' open' : '') + '>' +
-      '<summary>Team of 7 agents, 2 ready</summary><ul class="team">' +
-      team.map(function (t) {
+      '<summary>Team of 7 agents, ' + readyCount() + ' ready</summary><ul class="team">' +
+      TEAM.map(function (t) {
         return '<li><div><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div><span>' + esc(t[2]) + '</span></li>';
       }).join('') + '</ul>' +
       '<div class="actions"><button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
@@ -453,6 +455,42 @@
     return h + '</div></section>';
   }
 
+
+  /* ---------- the 3D factory ---------- */
+
+  var mounted3d = false;
+  var failed3d = false;
+  function readyCount() { return TEAM.filter(function (t) { return t[2] === 'Ready'; }).length; }
+
+  /* The lamps show the video that needs you most, so they match the Approve cards. */
+  function lampVideo(now) {
+    var q = state.videos.filter(inQueue);
+    for (var i = 0; i < q.length; i++) if (needsYou(G.evaluate(q[i], ctxFor(now)))) return q[i];
+    return q[0] || null;
+  }
+
+  function sync3d(now) {
+    var hero = document.getElementById('hero3d');
+    var show = !!(token && state && tab === 'approve' && !failed3d);
+    hero.hidden = !show;
+    if (!show) return;
+    if (!mounted3d && window.Reelworks3D) {
+      mounted3d = window.Reelworks3D.mount(document.getElementById('stage3d'), function () { failed3d = true; hero.hidden = true; });
+    }
+    var v = lampVideo(now);
+    var kinds = [];
+    var words = 'No video is waiting. The lamps light up when one is.';
+    if (v) {
+      var e = G.evaluate(v, ctxFor(now));
+      kinds = e.gates.map(lampKind);
+      words = 'Lamps show video ' + v.id + ': ' + e.gates.map(function (g) { return g.label + ' ' + (g.pass ? 'passed' : 'blocked'); }).join(', ') + '.';
+    }
+    if (window.Reelworks3D) window.Reelworks3D.update({ agents: TEAM.map(function (t) { return t[2] === 'Ready'; }), lamps: kinds });
+    document.getElementById('stage3d').setAttribute('aria-label', '3D view of the factory. ' + readyCount() + ' of 7 agents ready. ' + words);
+    document.getElementById('cap3d').textContent = readyCount() + ' of 7 agents ready. ' + (v ? 'Lamps: video ' + v.id + '.' : 'No video waiting.') + ' Drag to turn.';
+  }
+  window.addEventListener('reelworks3d', function () { if (state) sync3d(new Date()); });
+
   /* ---------- render ---------- */
 
   function render() {
@@ -463,6 +501,7 @@
     document.getElementById('now').textContent = fmtDate(now) + ', ' + G.clock(now);
 
     if (!token || !state) {
+      document.getElementById('hero3d').hidden = true;
       pause.hidden = true;
       tabs.innerHTML = '';
       main.innerHTML = updateBanner() + (token ? '<div class="empty"><b>Opening the factory</b>One moment.</div>' + (offline ? '<div class="banner stop" role="status">Cannot reach the server. Check your connection.</div>' : '') : viewLogin());
@@ -470,6 +509,7 @@
       return;
     }
     pause.hidden = false;
+    sync3d(now);
 
     var views = { approve: viewApprove, topics: viewTopics, scripts: viewScripts, calendar: viewCalendar, report: viewReport };
     var banners = updateBanner();
@@ -477,6 +517,8 @@
     if (state.paused) banners += '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>';
     if (notice) banners += '<div class="banner ' + (notice.bad ? 'stop' : 'note') + '" role="status">' + esc(notice.text) + '</div>';
     main.innerHTML = banners + views[tab](now);
+    main.classList.toggle('enter', animateNext);
+    animateNext = false;
 
     var waiting = state.videos.filter(inQueue).filter(function (v) { return needsYou(G.evaluate(v, ctxFor(now))); }).length;
     tabs.innerHTML = TABS.map(function (t) {
@@ -499,6 +541,7 @@
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
     if (el.hasAttribute('data-tab')) {
       tab = el.getAttribute('data-tab');
+      animateNext = true;
       pendingStop = null;
       notice = null;
       try { history.replaceState(null, '', '#' + tab); } catch (e) { /* ignore */ }
@@ -535,6 +578,7 @@
       api('/api/login', 'POST', { passcode: f.elements.passcode.value }).then(function (r) {
         if (r.status === 200 && r.body.token) {
           writeToken(r.body.token);
+          animateNext = true;
           say = { text: '', bad: false };
           render();
           return refresh();

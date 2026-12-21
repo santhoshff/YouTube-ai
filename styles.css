@@ -382,6 +382,40 @@ mark { background: var(--hold-bg); color: var(--hold); border-radius: 4px; paddi
   .actions .row { display: contents; }
 }
 
+/* ---------- depth and motion ---------- */
+:root { --lift: 0 1px 0 rgba(255,255,255,.75) inset, 0 12px 28px -16px rgba(22,32,47,.5), 0 2px 6px rgba(22,32,47,.08); --edge: rgba(22,32,47,.2); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --lift: 0 1px 0 rgba(255,255,255,.07) inset, 0 14px 30px -16px rgba(0,0,0,.85), 0 2px 6px rgba(0,0,0,.35); --edge: rgba(0,0,0,.6); }
+}
+:root[data-theme="dark"] { --lift: 0 1px 0 rgba(255,255,255,.07) inset, 0 14px 30px -16px rgba(0,0,0,.85), 0 2px 6px rgba(0,0,0,.35); --edge: rgba(0,0,0,.6); }
+
+.card { box-shadow: var(--lift); }
+.btn { box-shadow: 0 3px 0 var(--edge), 0 9px 14px -9px rgba(22,32,47,.4); transition: transform .09s ease, box-shadow .09s ease, background .15s; }
+.btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge), 0 3px 6px -4px rgba(22,32,47,.4); }
+.btn:disabled { box-shadow: none; }
+.lamp { box-shadow: inset 0 3px 4px rgba(255,255,255,.38), inset 0 -4px 6px rgba(0,0,0,.24), 0 5px 9px -5px rgba(0,0,0,.45); }
+.banner.update .btn { box-shadow: 0 3px 0 rgba(0,0,0,.35); }
+
+.hero3d {
+  width: calc(100% - 32px); max-width: 728px; margin: 16px auto 0;
+  border-radius: 22px; overflow: hidden; position: relative;
+  border: 1px solid var(--line); box-shadow: var(--lift);
+  background: radial-gradient(120% 90% at 50% 0%, var(--panel) 0%, var(--soft) 100%);
+}
+.hero3d .stage { height: 232px; }
+.hero3d canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.hero3d canvas:active { cursor: grabbing; }
+.hero-cap { padding: 0 16px 12px; font-size: 13px; color: var(--ink-2); text-align: center; margin-top: -6px; }
+@media (min-width: 700px) { .hero3d .stage { height: 300px; } }
+
+@keyframes rise { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: none; } }
+main.enter > * { animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }
+main.enter > *:nth-child(2) { animation-delay: .05s; }
+main.enter > *:nth-child(3) { animation-delay: .1s; }
+main.enter > *:nth-child(4) { animation-delay: .15s; }
+main.enter > *:nth-child(5) { animation-delay: .2s; }
+main.enter > *:nth-child(n+6) { animation-delay: .25s; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
