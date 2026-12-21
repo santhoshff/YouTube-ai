@@ -309,6 +309,6 @@ function makeApi(options) {
 }
 
 module.exports = {
-  AGENTS, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
+  AGENTS, DEFAULT_MODEL, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
   _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson }
 };

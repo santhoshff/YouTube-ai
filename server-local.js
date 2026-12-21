@@ -30,7 +30,7 @@ function start(opts) {
       req.on('end', async () => {
         let body = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch (e) { /* ignore */ }
-        const out = await door({ method: req.method, headers: req.headers, body });
+        const out = await door({ method: req.method, headers: req.headers, body, query: Object.fromEntries(url.searchParams) });
         res.writeHead(out.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify(out.body));
       });
