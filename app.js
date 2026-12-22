@@ -88,6 +88,8 @@
   var animateNext = true;  // play the entrance only when the page changes, not on every refresh
   var updateReady = false; // a newer version of the app is on the server
   var myBuild = window.__BUILD__ || '';
+  var conn = { youtube: { configured: false, connected: false, uploadOn: false, channel: '', privacy: 'private' }, calls: { configured: false } };
+  var posting = {};
 
   function readToken() { try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function writeToken(t) {
@@ -103,6 +105,7 @@
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (b) {
           if (res.status === 401 && path !== '/api/login') { writeToken(''); state = null; }
+          if (b && b.conn) conn = b.conn;
           return { status: res.status, body: b };
         });
       });
@@ -178,6 +181,27 @@
 
   function run(text) { return act({ type: 'command', text: text }); }
 
+  /* Post now, Call me, Connect YouTube: each is one request that the server checks again. */
+  function door(path, payload, key, after) {
+    if (busy[key]) return;
+    busy[key] = true; notice = null; inflight++; render();
+    api(path, 'POST', payload).then(function (r) {
+      inflight--; delete busy[key];
+      if (r.status === 200) {
+        if (r.body.state) { state = r.body.state; offline = false; }
+        if (after && after(r.body)) return;
+        notice = { text: r.body.message || 'Done.', bad: r.body.ok === false };
+      } else if (r.status !== 401) {
+        notice = { text: r.body.message || 'The server had a problem. Nothing changed.', bad: true };
+      }
+      render();
+    }).catch(function () {
+      inflight--; delete busy[key];
+      notice = { text: 'No connection. Nothing changed.', bad: true };
+      render();
+    });
+  }
+
   function runAgent(name, id) {
     var key = name + (id || '');
     if (busy[key]) return;
@@ -216,7 +240,7 @@
 
     var h = '<div class="page-head"><h1>Approve</h1><p class="lede">' +
       (queue.length === 0 ? 'Nothing is ready for a decision yet.'
-        : waiting === 0 ? 'Every video here has your OK. They are held until YouTube upload is connected.'
+        : waiting === 0 ? (conn.youtube.uploadOn && conn.youtube.connected ? 'Every video here has your OK. Tap Post now when its lamps are green.' : 'Every video here has your OK. They are held until YouTube upload is connected.')
         : plural(waiting, 'video is', 'videos are') + ' waiting for your OK. Nothing posts without it.') + '</p></div>';
 
     if (queue.length === 0) {
@@ -224,6 +248,16 @@
     } else {
       h += '<div class="stack">' + queue.map(function (v) { return approvalCard(v, now, ctx); }).join('') + '</div>';
     }
+
+    var inflight_ = state.videos.filter(function (v) { return v.status === 'posting' || v.status === 'uncertain'; });
+    if (inflight_.length) {
+      h += '<section class="section"><h2>Uploads</h2><div class="stack">' + inflight_.map(function (v) {
+        return '<article class="card"><h3 class="vtitle">' + esc(v.title) + '</h3><p class="vmeta">' +
+          (v.status === 'posting' ? 'Uploading to YouTube now.' : 'Not confirmed. It may already be on YouTube. Open YouTube Studio to check before trying again.') + '</p></article>';
+      }).join('') + '</div></section>';
+    }
+
+    h += connectionsCard();
 
     h += '<section class="section" aria-labelledby="cmdh"><h2 id="cmdh">Type a command</h2>' +
       '<form class="card cmd" id="cmdform" autocomplete="off">' +
@@ -246,6 +280,19 @@
       }).join('') + '</ul>' +
       '<div class="actions"><button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
     return h;
+  }
+
+  function connectionsCard() {
+    var y = conn.youtube, c = conn.calls;
+    var yLine = !y.configured ? 'Not set up on the server yet.'
+      : !y.connected ? 'Not connected.'
+      : 'Connected' + (y.channel ? ' to ' + esc(y.channel) : '') + (y.uploadOn ? '. Uploads go up as ' + esc(y.privacy) + '.' : '. Uploading is switched off on the server.');
+    var yBtn = !y.configured ? ''
+      : y.connected ? '<button class="btn small" type="button" data-yt="disconnect">Disconnect</button>'
+      : '<button class="btn small primary' + (busy.ytconnect ? ' working' : '') + '" type="button" data-yt="connect"' + (busy.ytconnect ? ' disabled' : '') + '>Connect YouTube</button>';
+    return '<section class="section" aria-labelledby="conh"><h2 id="conh">Connections</h2><div class="card">' +
+      '<ul class="team"><li><div><b>YouTube</b><span>' + yLine + '</span></div>' + yBtn + '</li>' +
+      '<li><div><b>Phone calls</b><span>' + (c.configured ? 'Ready. Use Call me on a video that needs your OK.' : 'Not set up yet. Needs a phone number on the voice service.') + '</span></div></li></ul></div></section>';
   }
 
   function approvalCard(v, now, ctx) {
@@ -287,7 +334,13 @@
       actions = '<button class="btn primary" type="button" data-cmd="ok ' + v.id + '">' + (gate(e, 'ok').pass ? 'Approve the new version' : 'OK, post it') + '</button>' +
         '<div class="row"><button class="btn" type="button" data-cmd="wait ' + v.id + ' 30">Wait 30 min</button>' + stopBtn + '</div>';
     } else {
-      actions = '<button class="btn" type="button" data-cmd="undo ' + v.id + '">Take back my OK</button>' + stopBtn;
+      var canPost = e.ready && conn.youtube.uploadOn && conn.youtube.connected;
+      actions = (canPost ? '<button class="btn primary' + (busy['post' + v.id] ? ' working' : '') + '" type="button" data-post="' + v.id + '"' + (busy['post' + v.id] ? ' disabled aria-busy="true"' : '') + '>' +
+          (busy['post' + v.id] ? 'Uploading, please wait' : 'Post now (' + esc(conn.youtube.privacy) + ' on YouTube)') + '</button>' : '') +
+        '<button class="btn" type="button" data-cmd="undo ' + v.id + '">Take back my OK</button>' + stopBtn;
+    }
+    if (need && conn.calls.configured) {
+      actions += '<button class="btn' + (busy['call' + v.id] ? ' working' : '') + '" type="button" data-call="' + v.id + '"' + (busy['call' + v.id] ? ' disabled aria-busy="true"' : '') + '>' + (busy['call' + v.id] ? 'Calling you' : 'Call me about this') + '</button>';
     }
 
     var call = v.callbackAt ? '<p class="vmeta">The manager calls back at ' + esc(G.clock(new Date(v.callbackAt))) + '.</p>' : '';
@@ -590,7 +643,7 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-reload],[data-preview],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-preview],#pause');
     if (el && el.hasAttribute('data-reload')) { window.location.reload(); return; }
     if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
@@ -614,6 +667,13 @@
     }
     if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }
     if (inflight > 0) return; // one change at a time
+    if (el.hasAttribute('data-post')) { var pid = Number(el.getAttribute('data-post')); door('/api/youtube', { action: 'post', id: pid }, 'post' + pid); return; }
+    if (el.hasAttribute('data-call')) { var cid = Number(el.getAttribute('data-call')); door('/api/call', { id: cid }, 'call' + cid); return; }
+    if (el.hasAttribute('data-yt')) {
+      if (el.getAttribute('data-yt') === 'disconnect') { door('/api/youtube', { action: 'disconnect' }, 'ytdisc'); return; }
+      door('/api/youtube', { action: 'connect' }, 'ytconnect', function (b) { if (b.url) { window.location.href = b.url; return true; } return false; });
+      return;
+    }
     if (el.hasAttribute('data-cmd')) { run(el.getAttribute('data-cmd')); return; }
     if (el.hasAttribute('data-stop')) {
       var id = Number(el.getAttribute('data-stop'));
@@ -677,6 +737,14 @@
 
   /* ---------- start ---------- */
 
+  try {
+    var back = new URLSearchParams(window.location.search).get('youtube');
+    if (back) {
+      var words = { connected: 'YouTube is connected.', declined: 'You did not allow access, so YouTube is not connected.', failed: 'YouTube could not be connected. Try again.' };
+      if (words[back]) notice = { text: words[back], bad: back !== 'connected' };
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    }
+  } catch (e) { /* ignore */ }
   var fromHash = (window.location.hash || '').replace('#', '');
   if (TABS.some(function (t) { return t.id === fromHash; })) tab = fromHash;
   render();

@@ -11,16 +11,17 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 function start(opts) {
   const o = opts || {};
-  const env = { APP_SECRET: 'test-secret', ADMIN_PASSCODE: 'abcd-efgh-jklm-npqr', GEMINI_API_KEY: 'fake' };
+  const env = Object.assign({ APP_SECRET: 'test-secret', ADMIN_PASSCODE: 'abcd-efgh-jklm-npqr', GEMINI_API_KEY: 'fake' }, o.env || {});
   const store = memoryStore(o.initial);
   const clockRef = { fn: o.now || (() => new Date()) };
   const app = createApp({
     env, store, failDelayMs: 0, now: () => clockRef.fn(),
     agents: o.agents || { research: async () => ({ ok: false, errors: ['fake'] }), script: async () => ({ ok: false, errors: ['fake'] }), title: async () => ({ ok: false, errors: ['fake'] }) },
-    getSources: o.getSources || (async () => [])
+    getSources: o.getSources || (async () => []),
+    fetch: o.fetch
   });
   const buildRef = { v: o.build || 'b1' };
-  const doors = { '/api/login': app.login, '/api/state': app.state, '/api/act': app.act, '/api/agent': app.agent, '/api/health': app.health };
+  const doors = { '/api/login': app.login, '/api/state': app.state, '/api/act': app.act, '/api/agent': app.agent, '/api/health': app.health, '/api/youtube': app.youtube, '/api/call': app.call, '/api/hook': app.hook };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const door = doors[url.pathname];
@@ -30,7 +31,8 @@ function start(opts) {
       req.on('end', async () => {
         let body = {};
         try { body = raw ? JSON.parse(raw) : {}; } catch (e) { /* ignore */ }
-        const out = await door({ method: req.method, headers: req.headers, body, query: Object.fromEntries(url.searchParams) });
+        const out = await door({ method: req.method, headers: req.headers, body, rawBody: raw, query: Object.fromEntries(url.searchParams) });
+        if (out.redirect) { res.writeHead(out.status, { location: out.redirect }); res.end(); return; }
         res.writeHead(out.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify(out.body));
       });
