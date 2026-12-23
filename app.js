@@ -135,19 +135,43 @@
   }
   function needsYou(e) { return !(gate(e, 'ok').pass && gate(e, 'same').pass); }
 
+  function applyLiveUpdate() {
+    if (window.ReelworksNative && typeof window.ReelworksNative.clearCacheAndReload === 'function') {
+      window.ReelworksNative.clearCacheAndReload();
+    } else {
+      window.location.reload();
+    }
+  }
+
   /* Compares the version this page was built from with the one on the server. */
-  function checkUpdate() {
-    if (!myBuild || updateReady) return Promise.resolve();
-    return window.fetch('/version.json', { cache: 'no-store' }).then(function (res) {
+  function checkUpdate(manual) {
+    if (!myBuild && !manual) return Promise.resolve();
+    if (updateReady && !manual) return Promise.resolve();
+    return window.fetch('/version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (res) {
       return res.ok ? res.json() : null;
     }).then(function (b) {
-      if (b && b.v && b.v !== myBuild) { updateReady = true; if (!typing()) render(); }
-    }).catch(function () { /* offline: try again next time */ });
+      if (b && b.v && myBuild && b.v !== myBuild) {
+        updateReady = true;
+        if (manual || (!typing() && inflight === 0)) {
+          applyLiveUpdate();
+          return;
+        }
+        render();
+      } else if (manual) {
+        notice = { text: 'You are already on the latest version (' + (myBuild || 'live') + ').', bad: false };
+        render();
+      }
+    }).catch(function () {
+      if (manual) {
+        notice = { text: 'Could not check for updates right now.', bad: true };
+        render();
+      }
+    });
   }
 
   function updateBanner() {
     return updateReady
-      ? '<div class="banner update" role="status"><span>A new version is ready.</span><button class="btn small primary" type="button" data-reload="1">Reload</button></div>'
+      ? '<div class="banner update" role="status"><span>A new version is ready.</span><button class="btn small primary" type="button" data-reload="1">Update now</button></div>'
       : '';
   }
 
@@ -285,12 +309,17 @@
         return '<li><time datetime="' + esc(x.t) + '">' + esc(G.clock(new Date(x.t))) + '</time><span>' + esc(x.m) + '</span></li>';
       }).join('') + '</ul></div></section>';
 
+    var appVer = (window.ReelworksNative && typeof window.ReelworksNative.version === 'function')
+      ? 'Android v' + window.ReelworksNative.version() + (myBuild ? ' · build ' + myBuild : '')
+      : (myBuild ? 'Build ' + myBuild : 'Live');
     h += '<section class="section"><details class="card gates" data-key="team"' + (openKeys.team ? ' open' : '') + '>' +
       '<summary>Team of 7 agents, ' + readyCount() + ' ready</summary><ul class="team">' +
       TEAM.map(function (t) {
         return '<li><div><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div><span>' + esc(t[2]) + '</span></li>';
       }).join('') + '</ul>' +
-      '<div class="actions"><button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
+      '<p class="help" style="margin-top:10px">Direct live updates active (' + esc(appVer) + ').</p>' +
+      '<div class="actions"><button class="btn small" type="button" data-check-update="1">Check for updates</button>' +
+      '<button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
     return h;
   }
 
@@ -855,8 +884,9 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
-    if (el && el.hasAttribute('data-reload')) { window.location.reload(); return; }
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
+    if (el && el.hasAttribute('data-reload')) { applyLiveUpdate(); return; }
+    if (el && el.hasAttribute('data-check-update')) { checkUpdate(true); return; }
     if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
     if (el.hasAttribute('data-tab')) {
@@ -1084,7 +1114,7 @@
   refresh();
   checkUpdate();
   setInterval(function () { if (!document.hidden) refresh(); }, 20000);
-  setInterval(function () { if (!document.hidden) checkUpdate(); }, 120000);
+  setInterval(function () { if (!document.hidden) checkUpdate(); }, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { refresh(); checkUpdate(); } });
   window.__reelworks = {
     get state() { return state; }, refresh: refresh, checkUpdate: checkUpdate, run: run, render: render,

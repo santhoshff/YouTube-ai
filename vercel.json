@@ -48,6 +48,15 @@
       ]
     },
     {
+      "source": "/(|index\\.html|app\\.js|yt-tools\\.js|gates\\.js|styles\\.css|manifest\\.webmanifest)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
       "source": "/api/(.*)",
       "headers": [
         {
