@@ -64,7 +64,7 @@
   }
 
   var TEAM = [
-    ['Manager', 'Phones you for approval', 'Voice call is not set up'],
+    ['Manager', 'Automatically phones you for final approval & posts on OK', 'Voice call is not set up'],
     ['Research', 'Finds topics and scores them', 'Ready'],
     ['Source video', 'Extracts Shorts & beats from transcripts', 'Tools ready'],
     ['Editor', 'Finds dead air, filler, retakes & chapters', 'Tools ready'],
@@ -293,6 +293,7 @@
       }).join('') + '</div></section>';
     }
 
+    h += autopilotCard();
     h += connectionsCard();
 
     h += '<section class="section" aria-labelledby="cmdh"><h2 id="cmdh">Type a command</h2>' +
@@ -321,6 +322,17 @@
       '<div class="actions"><button class="btn small" type="button" data-check-update="1">Check for updates</button>' +
       '<button class="btn small" type="button" data-signout="1">Sign out on this device</button></div></details></section>';
     return h;
+  }
+
+  function autopilotCard() {
+    var on = !(state.settings && state.settings.autopilot === false);
+    return '<section class="section" aria-labelledby="autoh"><h2 id="autoh">Autopilot</h2><div class="card">' +
+      '<div class="day-head"><div><b>Hands-free pipeline</b><p class="vmeta">Automatically finds topics, writes scripts, titles & SEO, phones you for final approval, and posts on YouTube after your OK.</p></div>' +
+      '<span class="chip ' + (on ? 'go' : 'hold') + '">' + (on ? 'ON' : 'OFF') + '</span></div>' +
+      '<div class="actions" style="margin-top:12px">' +
+      '<button class="btn small primary' + (busy.cron ? ' working' : '') + '" type="button" data-cron="1"' + (busy.cron ? ' disabled aria-busy="true"' : '') + '>' + (busy.cron ? 'Running autopilot' : 'Run autopilot now') + '</button>' +
+      '<button class="btn small" type="button" data-autopilot="1">' + (on ? 'Turn Autopilot off' : 'Turn Autopilot on') + '</button>' +
+      '</div></div></section>';
   }
 
   function connectionsCard() {
@@ -884,7 +896,7 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-autopilot],[data-cron],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
     if (el && el.hasAttribute('data-reload')) { applyLiveUpdate(); return; }
     if (el && el.hasAttribute('data-check-update')) { checkUpdate(true); return; }
     if (!el || !state) return;
@@ -953,6 +965,12 @@
     }
     if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }
     if (inflight > 0) return; // one change at a time
+    if (el.hasAttribute('data-autopilot')) {
+      var onNow = !(state.settings && state.settings.autopilot === false);
+      act({ type: 'autopilot', enabled: !onNow });
+      return;
+    }
+    if (el.hasAttribute('data-cron')) { door('/api/cron', {}, 'cron'); return; }
     if (el.hasAttribute('data-apply-chapters')) {
       var cidCh = Number(el.getAttribute('data-apply-chapters'));
       var chRes = YT && studioTranscript.trim() ? YT.generateChapters(studioTranscript, studioChaptersCount) : null;

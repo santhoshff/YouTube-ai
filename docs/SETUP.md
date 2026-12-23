@@ -21,6 +21,12 @@ Needs: an ElevenLabs agent, a phone number attached to it, and your own number.
 2. Phone numbers: import a Twilio number (or SIP trunk) and attach it to the agent. India has extra rules for outbound calls.
 3. Settings > Webhooks: add `https://reelworks-teal.vercel.app/api/hook`, type "post-call transcription", and keep the signing secret.
 4. Server variables: `ELEVENLABS_AGENT_ID`, `ELEVENLABS_PHONE_ID`, `MY_PHONE` (like +919876543210), `ELEVENLABS_WEBHOOK_SECRET`.
-5. In the app: a video that needs your OK shows **Call me about this**.
+5. In the app: Autopilot automatically phones you when an edited video is ready for final approval (or you can tap **Call me about this**).
 
-What a call can do: give your OK, or ask for a call-back. It can never post, and a "no" only leaves the video unapproved.
+What a call can do: give your OK (which automatically posts the video to YouTube when all five gates pass in Autopilot mode), or ask for a call-back. A "no" leaves the video unapproved.
+
+## 3. Continuous Autopilot (optional, 5 minutes)
+Vercel Hobby runs `/api/cron` once per day automatically (`0 3 * * *` UTC). For continuous hands-free runs every 10–15 minutes:
+1. Set `CRON_SECRET` to a random password in Vercel Environment Variables.
+2. Add a free scheduler (like cron-job.org) hitting `https://reelworks-teal.vercel.app/api/cron` with header `Authorization: Bearer <your CRON_SECRET>` (or `?secret=<your CRON_SECRET>`) every 15 minutes.
+3. Autopilot will automatically research topics, draft scripts/titles/SEO, phone you once an edited video file is attached, and upload to YouTube right after your OK.
