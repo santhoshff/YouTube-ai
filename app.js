@@ -6,6 +6,7 @@
   'use strict';
 
   var G = window.Gates;
+  var YT = window.YtTools;
   var TOKEN_KEY = 'reelworks.token';
   var MIN = 60000;
   var TABS = [
@@ -65,10 +66,10 @@
   var TEAM = [
     ['Manager', 'Phones you for approval', 'Voice call is not set up'],
     ['Research', 'Finds topics and scores them', 'Ready'],
-    ['Source video', 'Picks the best parts of your clips', 'Not connected'],
-    ['Editor', 'Cuts, captions, sound', 'Not connected'],
-    ['Thumbnail and title', 'Writes the title, caption, thumbnail', 'Ready'],
-    ['SEO', 'Predicts reach, picks the time', 'Not connected'],
+    ['Source video', 'Extracts Shorts & beats from transcripts', 'Tools ready'],
+    ['Editor', 'Finds dead air, filler, retakes & chapters', 'Tools ready'],
+    ['Thumbnail and title', 'Lints title + thumbnail pairing', 'Ready'],
+    ['SEO', 'Writes search descriptions, tags, queries', 'Ready'],
     ['Uploader', 'Posts only after every gate passes', 'Not connected']
   ];
 
@@ -90,6 +91,16 @@
   var myBuild = window.__BUILD__ || '';
   var conn = { youtube: { configured: false, connected: false, uploadOn: false, channel: '', privacy: 'private' }, calls: { configured: false } };
   var posting = {};
+  var hookLabText = '';
+  var studioTranscript = '';
+  var studioFloor = 0.45;
+  var studioChaptersCount = 7;
+  var retentionCsv = '';
+  var retentionTranscript = '';
+  var retentionDuration = '';
+  var swipeJson = '';
+  var swipeMin = 1.5;
+  var thumbDrafts = {};
 
   function readToken() { try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function writeToken(t) {
@@ -202,14 +213,15 @@
     });
   }
 
-  function runAgent(name, id) {
+  function runAgent(name, id, extra) {
     var key = name + (id || '');
     if (busy[key]) return;
     busy[key] = true;
     notice = null;
     inflight++;
     render();
-    api('/api/agent', 'POST', { agent: name, id: id }).then(function (r) {
+    var payload = Object.assign({ agent: name, id: id }, extra || {});
+    api('/api/agent', 'POST', payload).then(function (r) {
       inflight--; delete busy[key];
       if (r.status === 200) { state = r.body.state; offline = false; notice = { text: r.body.message || 'Done.', bad: r.body.ok === false }; }
       else if (r.status !== 401) { notice = { text: r.body.message || 'The agent could not finish. Nothing changed.', bad: true }; }
@@ -372,12 +384,30 @@
       (id ? ' data-id="' + id + '"' : '') + (on ? ' disabled aria-busy="true"' : '') + '>' + esc(on ? busyLabel : label) + '</button>';
   }
 
+  function voiceCard() {
+    var v = (state.settings && state.settings.voice) || {};
+    var filled = ['audience', 'tone', 'avoid', 'keep', 'noClaim', 'format'].filter(function (k) { return String(v[k] || '').trim(); }).length;
+    return '<section class="section"><details class="card gates" data-key="voice"' + (openKeys.voice ? ' open' : '') + '>' +
+      '<summary>Creator voice profile (' + filled + ' of 6 filled)</summary>' +
+      '<form class="edit" id="voiceform" autocomplete="off">' +
+      '<p class="help">Every script, title, SEO description, and Short reads this profile so the words sound like you.</p>' +
+      '<label for="v-aud">Who I am talking to</label><input id="v-aud" name="audience" maxlength="400" placeholder="e.g. creators under 1,000 subs trying to hit 400+ views" value="' + esc(v.audience || '') + '">' +
+      '<label for="v-tone">How I actually talk (or paste sample lines)</label><textarea id="v-tone" name="tone" maxlength="600" placeholder="Short, direct sentences. No fluff.">' + esc(v.tone || '') + '</textarea>' +
+      '<label for="v-avoid">Words I never use</label><input id="v-avoid" name="avoid" maxlength="400" placeholder="unlock, game-changer, dive in, let\'s get into it" value="' + esc(v.avoid || '') + '">' +
+      '<label for="v-keep">Words & phrases I do use</label><input id="v-keep" name="keep" maxlength="400" placeholder="your signature phrases" value="' + esc(v.keep || '') + '">' +
+      '<label for="v-noclaim">What I will not claim</label><input id="v-noclaim" name="noClaim" maxlength="400" placeholder="unverified numbers, tools I have not used" value="' + esc(v.noClaim || '') + '">' +
+      '<label for="v-fmt">My format & camera notes</label><input id="v-fmt" name="format" maxlength="400" placeholder="45s vertical, cold open, no channel intro" value="' + esc(v.format || '') + '">' +
+      '<button class="btn small primary" type="submit">Save voice profile</button>' +
+      '</form></details></section>';
+  }
+
   function viewTopics() {
     var h = '<div class="page-head"><h1>Topics</h1><p class="lede">Ideas from the research agent. Each one comes from real news links you can open. The score is worked out from those links, not guessed.</p></div>';
     h += '<form class="card edit" id="nicheform" autocomplete="off"><label for="niche">What is the channel about?</label>' +
       '<input id="niche" name="niche" maxlength="200" value="' + esc(state.settings.niche) + '">' +
       '<div class="row"><button class="btn small" type="submit">Save</button>' + agentBtn('Find topics', 'Looking for topics', 'research', '', true) + '</div>' +
       '<p class="help">Research reads the last two days of Google News India and Hacker News, then keeps only topics it can show a link for.</p></form>';
+    h += voiceCard();
     var items = state.topics.slice().sort(function (a, b) { return (a.taken ? 1 : 0) - (b.taken ? 1 : 0) || b.score - a.score; });
     if (!items.length) {
       return h + '<div class="empty" style="margin-top:14px"><b>No topics yet</b>Tap Find topics. It takes about 20 seconds.</div>';
@@ -398,48 +428,172 @@
 
   function marked(text) { return esc(text).replace(/\[CHECK\]/g, '<mark>[CHECK]</mark>'); }
 
+  function hookChipClass(band) {
+    return band === 'STRONG' ? 'go' : band === 'WORKABLE' ? 'hold' : 'stop';
+  }
+
+  function renderHookPanels(scores) {
+    return '<ul class="hooks">' + scores.map(function (s) {
+      var props = ['SPECIFICITY', 'ADDRESS', 'STAKES', 'CURIOSITY', 'BREVITY'].map(function (k) {
+        var val = s.properties[k] || 0;
+        return '<div class="prop-line"><span>' + k.slice(0, 5) + '</span><div class="bar"><i style="width:' + val + '%"></i></div><span>' + val + '</span></div>';
+      }).join('');
+      return '<li class="hook-item"><div class="hook-top"><span class="hook-text">' + esc(s.hook) + '</span>' +
+        '<span class="chip ' + hookChipClass(s.band) + '">' + esc(s.band) + ' ' + s.verdict + '</span></div>' +
+        '<div class="hook-meta"><span>Formula: <b>' + esc(s.formula) + '</b></span><span>· Weakest: ' + esc(s.weakest) + ' — ' + esc(s.fix) + '</span></div>' +
+        '<div class="prop-grid">' + props + '</div></li>';
+    }).join('') + '</ul>';
+  }
+
+  function renderTitleLint(title, thumbText) {
+    if (!YT || !title) return '';
+    var r = YT.checkTitle(title, thumbText);
+    var cls = r.score >= 75 ? 'go' : r.score >= 55 ? 'hold' : 'stop';
+    return '<div class="hook-item" style="margin-top:8px"><div class="hook-top"><b>Title + Thumbnail Lint (' + r.chars + ' chars · ' + esc(r.formula) + ')</b>' +
+      '<span class="chip ' + cls + '">' + r.score + '/100</span></div>' +
+      '<ul class="lint-list">' +
+      r.issues.map(function (x) { return '<li class="bad">✕ ' + esc(x.message) + '</li>'; }).join('') +
+      r.good.map(function (m) { return '<li class="ok">✓ ' + esc(m) + '</li>'; }).join('') +
+      '</ul></div>';
+  }
+
+  function hookLabCard() {
+    var lines = hookLabText.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var scores = YT && lines.length ? YT.scoreHooks(lines) : [];
+    return '<section class="section"><details class="card gates" data-key="hooklab"' + (openKeys.hooklab ? ' open' : '') + '>' +
+      '<summary>Hook Scorer Lab (21 formulas)</summary>' +
+      '<div class="edit"><p class="help">Paste one or more hook lines below to score them against the 5-property panel (Specificity, Address, Stakes, Curiosity, BreVITY) and 21 YouTube hook formulas.</p>' +
+      '<textarea id="hooklab-in" maxlength="2000" placeholder="97% of channels quit before video 30. Here is what the other 3% do.">' + esc(hookLabText) + '</textarea>' +
+      '<button class="btn small primary" type="button" data-run-hooklab="1">Score hooks</button>' +
+      (scores.length ? renderHookPanels(scores) : '') +
+      '</div></details></section>';
+  }
+
+  function studioCard(vids) {
+    var edl = YT && studioTranscript.trim() ? YT.analyzeDeadAir(studioTranscript, studioFloor) : null;
+    var chap = YT && studioTranscript.trim() ? YT.generateChapters(studioTranscript, studioChaptersCount) : null;
+    var applyBtns = (chap && chap.ok && vids.length)
+      ? '<div class="file-row" style="margin-top:8px">' + vids.filter(function (v) { return v.stage !== 'idea'; }).slice(0, 3).map(function (v) {
+          return '<button class="btn small" type="button" data-apply-chapters="' + v.id + '">Add chapters to #' + v.id + '</button>';
+        }).join('') + '</div>'
+      : '';
+    return '<section class="section"><details class="card gates" data-key="studio"' + (openKeys.studio ? ' open' : '') + '>' +
+      '<summary>Transcript Studio: Edit Decision List & YouTube Chapters</summary>' +
+      '<div class="edit"><p class="help">Paste or load an .srt, .vtt, or Whisper .json transcript to detect dead air, filler cues, and retakes, and generate YouTube-validated chapters.</p>' +
+      '<div class="file-row"><label class="btn small file-pick">Load .srt / .vtt / .json<input type="file" accept=".srt,.vtt,.json,.txt" data-fileload="studio"></label></div>' +
+      '<textarea id="studio-tr" maxlength="60000" placeholder="1&#10;00:00:00,000 --> 00:00:03,200&#10;Here is the fastest way...">' + esc(studioTranscript) + '</textarea>' +
+      '<div class="row"><div><label for="studio-floor">Dead-air floor (sec)</label><input id="studio-floor" type="number" step="0.05" min="0.1" max="5" value="' + esc(studioFloor) + '"></div>' +
+      '<div><label for="studio-ch">Target chapters</label><input id="studio-ch" type="number" min="3" max="20" value="' + esc(studioChaptersCount) + '"></div></div>' +
+      '<button class="btn small primary" type="button" data-run-studio="1">Analyze transcript</button>' +
+      (edl ? (edl.ok
+        ? '<div class="hook-item"><div class="hook-top"><b>Edit Decision List (' + edl.cuts.length + ' cuts)</b><span class="chip go">-' + edl.removed + 's (' + edl.pctShorter + '% shorter)</span></div>' +
+          '<p class="help">' + edl.duration + 's in → ' + edl.out + 's out (' + edl.cuesCount + ' cues)</p>' +
+          (edl.cuts.length
+            ? '<pre class="codeblock">' + esc(edl.cuts.slice(0, 40).map(function (c) {
+                return c.kind.padEnd(7) + ' ' + c.start.toFixed(2) + 's -> ' + c.end.toFixed(2) + 's  (' + (c.end - c.start).toFixed(2) + 's)  ' + c.why;
+              }).join('\n')) + '</pre>'
+            : '<p class="help">No dead air, filler cues, or restarts above ' + edl.floor + 's.</p>') + '</div>'
+        : '<p class="warn">' + esc(edl.error) + '</p>') : '') +
+      (chap ? (chap.ok
+        ? '<div class="hook-item"><div class="hook-top"><b>YouTube Chapters (' + chap.chapters.length + ')</b>' +
+          '<span class="chip ' + (chap.valid ? 'go' : 'stop') + '">' + (chap.valid ? 'Valid for YouTube' : 'Needs 3+ & >=10s each') + '</span></div>' +
+          '<pre class="codeblock" id="studio-ch-block">' + esc(chap.block) + '</pre>' +
+          '<div class="file-row"><button class="btn small" type="button" data-copy="studio-ch-block">Copy chapters</button>' + applyBtns + '</div></div>'
+        : '<p class="warn">' + esc(chap.error) + '</p>') : '') +
+      '</div></details></section>';
+  }
+
   function viewScripts(now) {
     var vids = state.videos.filter(function (v) { return v.status === 'awaiting'; });
     var order = { idea: 0, script: 1, filmed: 2, edited: 3 };
     vids.sort(function (a, b) { return order[a.stage] - order[b.stage] || a.id - b.id; });
-    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Every video that has not posted. Change a caption, title or file after your OK and the OK is cancelled. You approve again.</p></div>';
+    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Every video that has not posted. Hooks are scored against 21 formulas, and titles are linted with thumbnail text.</p></div>';
     if (!vids.length) {
-      return h + '<div class="empty"><b>No videos yet</b>Pick a topic on the Topics tab and it starts here.</div>';
-    }
-    h += '<div class="stack">' + vids.map(function (v) {
-      var changed = v.ok === 'yes' && v.okMark !== G.fingerprint(v);
-      var hooks = v.hooks ? '<ul class="hooks">' + v.hooks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
-      var script = v.script ? '<p class="script">' + marked(v.script) + '</p>' : '';
-      var check = v.needsCheck ? '<p class="warn" style="margin-top:8px">Some numbers are marked [CHECK] because the source does not contain them. Fix or remove those lines before you film.</p>' : '';
-      var body = '';
-      if (v.stage === 'idea') {
-        body = '<div class="actions">' + (String(v.sourceText || '').trim()
-          ? agentBtn('Write the script', 'Writing the script', 'script', v.id, true)
-          : '<p class="vmeta">This idea has no source text, so the script writer cannot start.</p>') + '</div>';
-      } else {
-        body = '<form class="edit" data-capform="' + v.id + '"><label for="cap' + v.id + '">Caption</label>' +
-          '<textarea id="cap' + v.id + '" name="caption" maxlength="2000">' + esc(v.caption) + '</textarea>' +
-          (v.ok === 'yes' ? '<p class="warn">' + (changed ? 'Changed after your OK. Approve again on the Approve tab.' : 'You already said OK. Saving a different caption cancels it.') + '</p>' : '') +
-          '<button class="btn small" type="submit">Save caption</button></form>';
-        var titles = '';
-        if (v.titleOptions && v.titleOptions.length) {
-          titles = '<div class="edit"><label>Title</label><div class="choices" role="group" aria-label="Title options">' +
-            v.titleOptions.map(function (t, i) {
-              return '<button class="choice" type="button" data-title="' + v.id + '" data-index="' + i + '"' + (t === v.title ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' + esc(t) + '</button>';
-            }).join('') + '</div>' +
-            (v.thumbnail ? '<p class="vmeta"><b>Thumbnail:</b> ' + esc(v.thumbnail) + '</p>' : '') +
-            (v.description ? '<p class="vmeta"><b>Description:</b> ' + esc(v.description) + '</p>' : '') + '</div>';
+      h += '<div class="empty"><b>No videos yet</b>Pick a topic on the Topics tab and it starts here.</div>';
+    } else {
+      h += '<div class="stack">' + vids.map(function (v) {
+        var changed = v.ok === 'yes' && v.okMark !== G.fingerprint(v);
+        var hookScores = v.hookScores && v.hookScores.length ? v.hookScores : (YT && v.hooks ? YT.scoreHooks(v.hooks) : []);
+        var hooks = hookScores.length ? renderHookPanels(hookScores) : (v.hooks ? '<ul class="hooks">' + v.hooks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '');
+        var script = v.script ? '<p class="script">' + marked(v.script) + '</p>' : '';
+        var check = v.needsCheck ? '<p class="warn" style="margin-top:8px">Some numbers are marked [CHECK] because the source does not contain them. Fix or remove those lines before you film.</p>' : '';
+        var body = '';
+        if (v.stage === 'idea') {
+          body = '<div class="actions">' + (String(v.sourceText || '').trim()
+            ? agentBtn('Write the script', 'Writing the script', 'script', v.id, true)
+            : '<p class="vmeta">This idea has no source text, so the script writer cannot start.</p>') + '</div>';
+        } else {
+          body = '<form class="edit" data-capform="' + v.id + '"><label for="cap' + v.id + '">Caption</label>' +
+            '<textarea id="cap' + v.id + '" name="caption" maxlength="2000">' + esc(v.caption) + '</textarea>' +
+            (v.ok === 'yes' ? '<p class="warn">' + (changed ? 'Changed after your OK. Approve again on the Approve tab.' : 'You already said OK. Saving a different caption cancels it.') + '</p>' : '') +
+            '<button class="btn small" type="submit">Save caption</button></form>';
+          var titles = '';
+          var curThumb = thumbDrafts[v.id] !== undefined ? thumbDrafts[v.id] : (v.thumbText || '');
+          if (v.titleOptions && v.titleOptions.length) {
+            titles = '<div class="edit"><label>Title</label><div class="choices" role="group" aria-label="Title options">' +
+              v.titleOptions.map(function (t, i) {
+                var tc = YT ? YT.checkTitle(t, curThumb) : null;
+                return '<button class="choice" type="button" data-title="' + v.id + '" data-index="' + i + '"' + (t === v.title ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' +
+                  esc(t) + (tc ? ' <small style="color:var(--ink-2);font-weight:500">(' + tc.score + '/100)</small>' : '') + '</button>';
+              }).join('') + '</div>' +
+              '<label for="thumbin-' + v.id + '">Thumbnail overlay text (max 3 words, no repeats from title)</label>' +
+              '<input id="thumbin-' + v.id + '" data-thumbin="' + v.id + '" maxlength="60" placeholder="e.g. AI RAN IT" value="' + esc(curThumb) + '">' +
+              '<div id="titlelint-' + v.id + '">' + renderTitleLint(v.title, curThumb) + '</div>' +
+              (v.thumbnail ? '<p class="vmeta"><b>Thumbnail brief:</b> ' + esc(v.thumbnail) + '</p>' : '') + '</div>';
+          }
+          body += titles + '<div class="actions">' +
+            agentBtn(v.titleOptions ? 'Write new titles' : 'Write titles and thumbnail', 'Writing titles', 'title', v.id, false) +
+            agentBtn(v.tags && v.tags.length ? 'Rewrite SEO & tags' : 'Write SEO & tags', 'Writing SEO', 'seo', v.id, false) +
+            agentBtn(v.shorts && v.shorts.length ? 'Refresh Shorts' : 'Find Shorts', 'Finding Shorts', 'shorts', v.id, false) +
+            '</div>';
+
+          var queriesHtml = (v.seoQueries && v.seoQueries.length)
+            ? '<div class="hook-item" style="margin-top:10px"><b>Target search queries</b><ul class="lint-list">' +
+              v.seoQueries.map(function (q, idx) {
+                var chk = v.queryChecks && v.queryChecks[idx];
+                var ok = chk ? chk.matched : true;
+                return '<li class="' + (ok ? 'ok' : 'bad') + '">' + (ok ? '✓ ' : '✕ ') + esc(q) + '</li>';
+              }).join('') + '</ul></div>'
+            : '';
+
+          var seoTagsHtml = (v.tags && v.tags.length)
+            ? '<div class="tags">' + v.tags.map(function (tg) { return '<span class="tag">' + esc(tg) + '</span>'; }).join('') + '</div>'
+            : '';
+
+          if (v.description || (v.tags && v.tags.length) || curThumb) {
+            body += queriesHtml +
+              '<form class="edit" data-seoform="' + v.id + '">' +
+              '<label for="desc-' + v.id + '">YouTube Description (first 2 lines = search snippet)</label>' +
+              '<textarea id="desc-' + v.id + '" name="description" maxlength="5000">' + esc(v.description || '') + '</textarea>' +
+              '<label for="tags-' + v.id + '">Tags (comma-separated, up to 15)</label>' +
+              '<input id="tags-' + v.id + '" name="tags" maxlength="500" placeholder="ai tools, youtube automation, shorts" value="' + esc((v.tags || []).join(', ')) + '">' +
+              seoTagsHtml +
+              '<button class="btn small" type="submit">Save SEO & thumbnail text</button></form>';
+          }
+
+          if (v.shorts && v.shorts.length) {
+            body += '<div class="edit"><label>Extracted Shorts (' + v.shorts.length + ')</label><ul class="hooks">' +
+              v.shorts.map(function (sh) {
+                var hs = sh.hookScore || (YT ? YT.scoreHook(sh.hook) : null);
+                return '<li class="hook-item"><div class="hook-top"><span class="hook-text">' + esc(sh.hook) + '</span>' +
+                  (hs ? '<span class="chip ' + hookChipClass(hs.band) + '">' + esc(hs.band) + ' ' + hs.verdict + '</span>' : '') + '</div>' +
+                  '<p class="vmeta">' + esc(sh.script) + '</p>' +
+                  '<div class="hook-meta"><span>Thumb: <b>' + esc(sh.thumbText) + '</b></span>' + (hs ? '<span>· Formula: ' + esc(hs.formula) + '</span>' : '') + '</div></li>';
+              }).join('') + '</ul></div>';
+          }
+
+          body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited video: file name or link') + '</label>' +
+            '<input id="file' + v.id + '" name="file" maxlength="500" placeholder="https://drive.google.com/..." value="' + esc(v.file || '') + '">' +
+            '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for my OK') + '</button>' +
+            '<p class="help">Use the Transcript Studio below for dead-air cuts and chapters, then paste the finished video link here.</p></form>';
         }
-        body += titles + '<div class="actions">' + agentBtn(v.titleOptions ? 'Write new titles' : 'Write titles and thumbnail', 'Writing titles', 'title', v.id, false) + '</div>';
-        body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited video: file name or link') + '</label>' +
-          '<input id="file' + v.id + '" name="file" maxlength="500" placeholder="https://drive.google.com/..." value="' + esc(v.file || '') + '">' +
-          '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for my OK') + '</button>' +
-          '<p class="help">The editor agent is not built yet, so you add the finished video yourself.</p></form>';
-      }
-      return '<article class="card"><div class="vhead"><div class="thumb" style="--h:' + hueOf(v.id) + '" aria-hidden="true">#' + v.id + '</div>' +
-        '<div><h2 class="vtitle">' + esc(v.title) + '</h2><p class="vmeta"><span class="chip">' + esc(STAGE[v.stage]) + '</span></p></div></div>' +
-        hooks + script + check + body + '</article>';
-    }).join('') + '</div>';
+        return '<article class="card"><div class="vhead"><div class="thumb" style="--h:' + hueOf(v.id) + '" aria-hidden="true">#' + v.id + '</div>' +
+          '<div><h2 class="vtitle">' + esc(v.title) + '</h2><p class="vmeta"><span class="chip">' + esc(STAGE[v.stage]) + '</span></p></div></div>' +
+          hooks + script + check + body + '</article>';
+      }).join('') + '</div>';
+    }
+    h += hookLabCard();
+    h += studioCard(vids);
     return h;
   }
 
@@ -473,42 +627,100 @@
     return h + '</div>';
   }
 
+  function retentionCard() {
+    var r = YT && retentionCsv.trim() ? YT.analyzeRetention(retentionCsv, retentionTranscript, retentionDuration) : null;
+    var resHtml = '';
+    if (r) {
+      if (!r.ok) resHtml = '<p class="warn">' + esc(r.error) + '</p>';
+      else {
+        var vc = r.hookVerdict === 'healthy' ? 'go' : r.hookVerdict === 'leaking' ? 'hold' : 'stop';
+        resHtml = '<div class="metric-row">' +
+          '<div class="metric"><b>' + r.hookLeak + '%</b><small>Hook leak (' + esc(r.hookVerdict) + ')</small></div>' +
+          '<div class="metric"><b>' + r.cliffs.length + '</b><small>Steep cliffs</small></div>' +
+          '<div class="metric"><b>' + r.slidePerUnit + '%</b><small>Slide per unit</small></div></div>' +
+          '<p style="margin-top:8px"><span class="chip ' + vc + '">Hook: ' + esc(r.hookVerdict) + ' (' + r.start + '% → ' + r.end + '%)</span></p>' +
+          (r.cliffs.length ? '<ul class="hooks">' + r.cliffs.map(function (c) {
+            var where = c.atSeconds !== null ? c.atSeconds + 's' : 'pos ' + c.from;
+            return '<li class="hook-item"><div class="hook-top"><b>-' + c.lost + '% at ' + esc(where) + '</b></div>' +
+              (c.said ? '<p class="vmeta">"' + esc(c.said) + '"</p>' : '') + '</li>';
+          }).join('') + '</ul>' : '<p class="help">No single cliff steeper than 0.8% — the loss is steady pacing slide.</p>');
+      }
+    }
+    return '<section class="section"><h2>Audience Retention Analyzer</h2><div class="card edit">' +
+      '<p class="help">Export Audience Retention CSV from YouTube Studio (and optionally attach the .srt/.vtt transcript) to spot your hook leak, exact drop cliffs, and middle slide.</p>' +
+      '<div class="file-row"><label class="btn small file-pick">Load retention .csv<input type="file" accept=".csv,.txt" data-fileload="retention"></label>' +
+      '<label class="btn small file-pick">Optional transcript<input type="file" accept=".srt,.vtt,.json,.txt" data-fileload="retention-tr"></label></div>' +
+      '<textarea id="ret-csv" maxlength="60000" placeholder="Video position (%),Absolute audience retention (%)&#10;0,100&#10;5,84...">' + esc(retentionCsv) + '</textarea>' +
+      '<div class="row"><div><label for="ret-dur">Video length (sec, optional)</label><input id="ret-dur" type="number" min="1" placeholder="e.g. 420" value="' + esc(retentionDuration) + '"></div>' +
+      '<div><label>&nbsp;</label><button class="btn small primary" type="button" data-run-retention="1">Analyze retention</button></div></div>' +
+      resHtml + '</div></section>';
+  }
+
+  function swipeCard() {
+    var r = YT && swipeJson.trim() ? YT.analyzeOutliers(swipeJson, swipeMin) : null;
+    var resHtml = '';
+    if (r) {
+      if (!r.ok) resHtml = '<p class="warn">' + esc(r.error) + '</p>';
+      else {
+        resHtml = '<p class="help">' + r.totalVideos + ' videos across ' + r.channelCount + ' channel(s), showing ' + r.outliers.length + ' outlier(s) at ' + r.minMultiple + 'x+ own-channel median.</p>' +
+          (r.skippedThinChannels.length ? '<p class="warn">Skipped ' + r.skippedThinChannels.length + ' thin channel(s) with under 4 videos: ' + esc(r.skippedThinChannels.slice(0, 5).map(function (c) { return c.channel + ' (' + c.count + ')'; }).join(', ')) + '</p>' : '') +
+          (r.outliers.length ? '<ul class="hooks">' + r.outliers.slice(0, 15).map(function (o) {
+            return '<li class="hook-item"><div class="hook-top"><span class="hook-text">' + esc(o.title) + '</span>' +
+              '<span class="chip go">' + o.multiple + 'x median</span></div>' +
+              '<div class="hook-meta"><span>' + esc(o.channel) + '</span><span>· ' + o.views.toLocaleString('en-IN') + ' vs ' + o.median.toLocaleString('en-IN') + ' median</span><span>· Formula: <b>' + esc(o.formula) + '</b></span></div></li>';
+          }).join('') + '</ul>' : '<p class="help">No videos cleared ' + r.minMultiple + 'x median. Lower the threshold or collect more per channel.</p>') +
+          (r.formulas.length ? '<div class="tags">' + r.formulas.map(function (f) { return '<span class="tag">' + f.count + 'x ' + esc(f.formula) + '</span>'; }).join('') + '</div>' : '');
+      }
+    }
+    return '<section class="section"><h2>Niche Outlier Analyzer</h2><div class="card edit">' +
+      '<p class="help">Paste or load collected niche videos JSON (at least 4 videos per channel) to rank outliers by multiple over each channel\'s own median and classify their hook formulas.</p>' +
+      '<div class="file-row"><label class="btn small file-pick">Load videos .json<input type="file" accept=".json,.txt" data-fileload="swipe"></label></div>' +
+      '<textarea id="swipe-json" maxlength="100000" placeholder=\'[{"channel":"Creator","title":"I tested 5 tools in 7 days","views":180000}]\' >' + esc(swipeJson) + '</textarea>' +
+      '<div class="row"><div><label for="swipe-min">Min multiple</label><input id="swipe-min" type="number" step="0.1" min="1" value="' + esc(swipeMin) + '"></div>' +
+      '<div><label>&nbsp;</label><button class="btn small primary" type="button" data-run-swipe="1">Find outliers</button></div></div>' +
+      resHtml + '</div></section>';
+  }
+
   function viewReport() {
     var posted = state.videos.filter(function (v) { return v.status === 'posted' && typeof v.views === 'number'; });
-    var h = '<div class="page-head"><h1>Report</h1><p class="lede">Views at the same age for every posted video, compared with your own average.</p></div>';
+    var h = '<div class="page-head"><h1>Report</h1><p class="lede">Views at the same age for every posted video, retention diagnostics, and niche outlier analysis.</p></div>';
     if (posted.length < 3) {
-      return h + '<div class="empty"><b>Not enough videos yet</b>After three posted videos this page compares each one with your average.</div>';
-    }
-    var avg = posted.reduce(function (s, v) { return s + v.views; }, 0) / posted.length;
-    var rows = posted.map(function (v) { return { v: v, r: v.views / avg }; });
-    var top = Math.max(2, Math.ceil(Math.max.apply(null, rows.map(function (x) { return x.r; })) * 2) / 2);
-    h += '<div class="card"><div class="rows" role="list">' + rows.map(function (x) {
-      var strong = x.r >= 1.5;
-      return '<div class="rrow" role="listitem"><div class="rrow-top"><b>' + esc(x.v.title) + '</b><span>' +
-        x.v.views.toLocaleString('en-IN') + ' views, ' + x.r.toFixed(1) + 'x</span></div>' +
-        '<div class="track"><div class="fill' + (strong ? ' strong' : '') + '" style="width:' + (x.r / top * 100).toFixed(1) + '%"></div>' +
-        '<div class="mark" style="left:' + (1 / top * 100).toFixed(1) + '%"></div></div></div>';
-    }).join('') + '</div><div class="legend"><span><i style="background:var(--go-lamp)"></i>Strong, 1.5x or more</span>' +
-      '<span><i style="background:var(--ink)"></i>Below</span><span><i style="background:var(--ink-2);width:2px"></i>Your average, ' +
-      Math.round(avg).toLocaleString('en-IN') + ' views</span></div></div>';
-
-    var groups = {};
-    rows.forEach(function (x) { (groups[x.v.kind] = groups[x.v.kind] || []).push(x.r); });
-    var best = null;
-    Object.keys(groups).forEach(function (k) {
-      var arr = groups[k];
-      if (arr.length < 3) return;
-      var m = arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
-      if (!best || m > best.m) best = { k: k, m: m, n: arr.length };
-    });
-    h += '<section class="section"><h2>This week\u2019s lesson</h2><div class="card">';
-    if (best && best.m >= 1.5) {
-      h += '<p class="lesson">' + esc(best.k.charAt(0).toUpperCase() + best.k.slice(1)) + ' videos average ' + best.m.toFixed(1) + 'x your usual views across ' + best.n + ' videos. Make more of them next week.</p>' +
-        '<p class="help" style="margin-top:8px">A lesson needs at least 3 videos of the same kind. This one goes to the top of the next script prompt.</p>';
+      h += '<div class="empty"><b>Not enough posted videos yet</b>After three posted videos this section compares each one with your average.</div>';
     } else {
-      h += '<p class="lesson">No lesson yet.</p><p class="help" style="margin-top:8px">A lesson needs 3 videos of one kind that beat your average by 1.5x or more.</p>';
+      var avg = posted.reduce(function (s, v) { return s + v.views; }, 0) / posted.length;
+      var rows = posted.map(function (v) { return { v: v, r: v.views / avg }; });
+      var top = Math.max(2, Math.ceil(Math.max.apply(null, rows.map(function (x) { return x.r; })) * 2) / 2);
+      h += '<div class="card"><div class="rows" role="list">' + rows.map(function (x) {
+        var strong = x.r >= 1.5;
+        return '<div class="rrow" role="listitem"><div class="rrow-top"><b>' + esc(x.v.title) + '</b><span>' +
+          x.v.views.toLocaleString('en-IN') + ' views, ' + x.r.toFixed(1) + 'x</span></div>' +
+          '<div class="track"><div class="fill' + (strong ? ' strong' : '') + '" style="width:' + (x.r / top * 100).toFixed(1) + '%"></div>' +
+          '<div class="mark" style="left:' + (1 / top * 100).toFixed(1) + '%"></div></div></div>';
+      }).join('') + '</div><div class="legend"><span><i style="background:var(--go-lamp)"></i>Strong, 1.5x or more</span>' +
+        '<span><i style="background:var(--ink)"></i>Below</span><span><i style="background:var(--ink-2);width:2px"></i>Your average, ' +
+        Math.round(avg).toLocaleString('en-IN') + ' views</span></div></div>';
+
+      var groups = {};
+      rows.forEach(function (x) { (groups[x.v.kind] = groups[x.v.kind] || []).push(x.r); });
+      var best = null;
+      Object.keys(groups).forEach(function (k) {
+        var arr = groups[k];
+        if (arr.length < 3) return;
+        var m = arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
+        if (!best || m > best.m) best = { k: k, m: m, n: arr.length };
+      });
+      h += '<section class="section"><h2>This week\u2019s lesson</h2><div class="card">';
+      if (best && best.m >= 1.5) {
+        h += '<p class="lesson">' + esc(best.k.charAt(0).toUpperCase() + best.k.slice(1)) + ' videos average ' + best.m.toFixed(1) + 'x your usual views across ' + best.n + ' videos. Make more of them next week.</p>' +
+          '<p class="help" style="margin-top:8px">A lesson needs at least 3 videos of the same kind. This one goes to the top of the next script prompt.</p>';
+      } else {
+        h += '<p class="lesson">No lesson yet.</p><p class="help" style="margin-top:8px">A lesson needs 3 videos of one kind that beat your average by 1.5x or more.</p>';
+      }
+      h += '</div></section>';
     }
-    return h + '</div></section>';
+    h += retentionCard();
+    h += swipeCard();
+    return h;
   }
 
 
@@ -643,7 +855,7 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-preview],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
     if (el && el.hasAttribute('data-reload')) { window.location.reload(); return; }
     if (!el || !state) return;
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
@@ -665,8 +877,62 @@
       if (pb) pb.focus({ preventScroll: true });
       return;
     }
+    if (el.hasAttribute('data-run-hooklab')) {
+      var hi = document.getElementById('hooklab-in');
+      hookLabText = hi ? hi.value : '';
+      openKeys.hooklab = true;
+      render();
+      return;
+    }
+    if (el.hasAttribute('data-run-studio')) {
+      var st = document.getElementById('studio-tr');
+      var fl = document.getElementById('studio-floor');
+      var ch = document.getElementById('studio-ch');
+      studioTranscript = st ? st.value : '';
+      studioFloor = fl ? Number(fl.value) || 0.45 : 0.45;
+      studioChaptersCount = ch ? Number(ch.value) || 7 : 7;
+      openKeys.studio = true;
+      render();
+      return;
+    }
+    if (el.hasAttribute('data-run-retention')) {
+      var rc = document.getElementById('ret-csv');
+      var rd = document.getElementById('ret-dur');
+      retentionCsv = rc ? rc.value : '';
+      retentionDuration = rd ? rd.value : '';
+      render();
+      return;
+    }
+    if (el.hasAttribute('data-run-swipe')) {
+      var sj = document.getElementById('swipe-json');
+      var sm = document.getElementById('swipe-min');
+      swipeJson = sj ? sj.value : '';
+      swipeMin = sm ? Number(sm.value) || 1.5 : 1.5;
+      render();
+      return;
+    }
+    if (el.hasAttribute('data-copy')) {
+      var target = document.getElementById(el.getAttribute('data-copy'));
+      if (target && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(target.textContent).then(function () {
+          notice = { text: 'Copied to clipboard.', bad: false };
+          render();
+        }).catch(function () { /* ignore */ });
+      }
+      return;
+    }
     if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }
     if (inflight > 0) return; // one change at a time
+    if (el.hasAttribute('data-apply-chapters')) {
+      var cidCh = Number(el.getAttribute('data-apply-chapters'));
+      var chRes = YT && studioTranscript.trim() ? YT.generateChapters(studioTranscript, studioChaptersCount) : null;
+      var vid = findVideo(cidCh);
+      if (chRes && chRes.ok && vid) {
+        var nextDesc = (vid.description ? vid.description.trim() + '\n\n' : '') + 'Chapters:\n' + chRes.block;
+        act({ type: 'seo', id: cidCh, description: nextDesc });
+      }
+      return;
+    }
     if (el.hasAttribute('data-post')) { var pid = Number(el.getAttribute('data-post')); door('/api/youtube', { action: 'post', id: pid }, 'post' + pid); return; }
     if (el.hasAttribute('data-call')) { var cid = Number(el.getAttribute('data-call')); door('/api/call', { id: cid }, 'call' + cid); return; }
     if (el.hasAttribute('data-yt')) {
@@ -688,7 +954,19 @@
       act({ type: 'title', id: Number(el.getAttribute('data-title')), index: Number(el.getAttribute('data-index')) });
       return;
     }
-    if (el.hasAttribute('data-agent')) { runAgent(el.getAttribute('data-agent'), el.getAttribute('data-id') ? Number(el.getAttribute('data-id')) : undefined); }
+    if (el.hasAttribute('data-agent')) {
+      var ag = el.getAttribute('data-agent');
+      var aid = el.getAttribute('data-id') ? Number(el.getAttribute('data-id')) : undefined;
+      var extra = {};
+      if (ag === 'seo' && YT && studioTranscript.trim()) {
+        var cOut = YT.generateChapters(studioTranscript, studioChaptersCount);
+        if (cOut && cOut.ok) extra.chapters = cOut.block;
+      }
+      if (ag === 'shorts' && studioTranscript.trim()) {
+        extra.transcript = studioTranscript;
+      }
+      runAgent(ag, aid, extra);
+    }
   });
 
   document.addEventListener('submit', function (ev) {
@@ -721,13 +999,68 @@
       return;
     }
     if (f.id === 'nicheform') { act({ type: 'settings', niche: f.elements.niche.value }); return; }
+    if (f.id === 'voiceform') {
+      act({
+        type: 'voice',
+        voice: {
+          audience: f.elements.audience.value,
+          tone: f.elements.tone.value,
+          avoid: f.elements.avoid.value,
+          keep: f.elements.keep.value,
+          noClaim: f.elements.noClaim.value,
+          format: f.elements.format.value
+        }
+      });
+      return;
+    }
     if (f.hasAttribute('data-capform')) {
       act({ type: 'caption', id: Number(f.getAttribute('data-capform')), caption: f.elements.caption.value });
+      return;
+    }
+    if (f.hasAttribute('data-seoform')) {
+      var sid = Number(f.getAttribute('data-seoform'));
+      var tin = document.getElementById('thumbin-' + sid);
+      act({
+        type: 'seo',
+        id: sid,
+        description: f.elements.description.value,
+        tags: f.elements.tags.value,
+        thumbText: tin ? tin.value : undefined
+      });
       return;
     }
     if (f.hasAttribute('data-attachform')) {
       act({ type: 'attach', id: Number(f.getAttribute('data-attachform')), file: f.elements.file.value });
     }
+  });
+
+  document.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (t && t.hasAttribute && t.hasAttribute('data-thumbin')) {
+      var vid = Number(t.getAttribute('data-thumbin'));
+      thumbDrafts[vid] = t.value;
+      var v = findVideo(vid);
+      var box = document.getElementById('titlelint-' + vid);
+      if (v && box) box.innerHTML = renderTitleLint(v.title, t.value);
+    }
+  });
+
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-fileload')) return;
+    var kind = t.getAttribute('data-fileload');
+    var file = t.files && t.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var txt = String(reader.result || '');
+      if (kind === 'studio') { studioTranscript = txt; openKeys.studio = true; }
+      else if (kind === 'retention') { retentionCsv = txt; }
+      else if (kind === 'retention-tr') { retentionTranscript = txt; }
+      else if (kind === 'swipe') { swipeJson = txt; }
+      render();
+    };
+    reader.readAsText(file);
   });
 
   document.addEventListener('toggle', function (ev) {

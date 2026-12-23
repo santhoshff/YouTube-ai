@@ -299,6 +299,40 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ready && r.rows.length === 3);
   });
 
+  console.log('Voice, hook scoring, SEO, and Shorts agents');
+  await test('script agent scores hooks and passes voice profile in prompt', async () => {
+    const log = [];
+    const r = await A.makeApi(opts([goodScript()], log)).script({
+      topic: 'Free captions', sourceText: SOURCE_TEXT,
+      voice: { audience: 'new creators', avoid: 'game-changer' }
+    });
+    assert.ok(r.ok && Array.isArray(r.value.hookScores) && r.value.hookScores.length === 3);
+    assert.ok(r.value.hookScores[0].verdict >= r.value.hookScores[1].verdict);
+    assert.ok(/new creators/.test(JSON.parse(log[0].init.body).contents[0].parts[0].text));
+  });
+  await test('title agent returns titleChecks when thumbText is supplied', async () => {
+    const g = Object.assign(goodTitle(), { thumbText: 'ONE TAP' });
+    const r = await askTitle([g]);
+    assert.ok(r.ok && r.value.thumbText === 'ONE TAP' && r.value.titleChecks.length === 3);
+  });
+  await test('seo agent checks queries against title and description head', async () => {
+    const r = await A.makeApi(opts([{
+      description: 'Learn free captions in one tap on your phone.\n\nChapters:\n0:00 Intro',
+      tags: ['free captions', 'subtitles', 'ai video'],
+      queries: ['free captions phone', 'one tap subtitles', 'unrelated query']
+    }])).seo({ title: 'Free captions in one tap', script: words(40) });
+    assert.ok(r.ok);
+    assert.strictEqual(r.value.queryChecks[0].matched, true);
+    assert.strictEqual(r.value.queryChecks[2].matched, false);
+  });
+  await test('shorts agent extracts scored Shorts', async () => {
+    const r = await A.makeApi(opts([{
+      shorts: [{ hook: 'Stop paying for captions when this tool is free.', script: words(25), thumbText: 'ZERO COST' }]
+    }])).shorts({ topic: 'Free captions', script: words(60) });
+    assert.ok(r.ok && r.value.shorts.length === 1);
+    assert.ok(r.value.shorts[0].hookScore.verdict > 0);
+  });
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();

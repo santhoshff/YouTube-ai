@@ -18,6 +18,7 @@
  * tested with a fake service in agents.test.js.
  */
 'use strict';
+const ytTools = require('../yt-tools.js');
 
 // gemini-3.5-flash-lite answered in about 3 seconds on the live check; gemini-3.5-flash took about 20.
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -55,6 +56,23 @@ function sentences(text) {
 
 function significantWords(text) {
   return new Set((String(text || '').toLowerCase().match(/[a-z]{4,}/g) || []));
+}
+
+function formatVoice(voice) {
+  if (!voice) return '';
+  if (typeof voice === 'string') return voice.trim() ? 'Creator voice profile:\n' + voice.trim() + '\n' : '';
+  const lines = [];
+  if (voice.audience) lines.push('- Audience: ' + voice.audience);
+  if (voice.tone) lines.push('- How they talk: ' + voice.tone);
+  if (voice.avoid) lines.push('- Words NEVER to use: ' + voice.avoid);
+  if (voice.keep) lines.push('- Phrases to keep: ' + voice.keep);
+  if (voice.noClaim) lines.push('- Never claim: ' + voice.noClaim);
+  if (voice.format) lines.push('- Format notes: ' + voice.format);
+  return lines.length ? 'Creator voice profile:\n' + lines.join('\n') + '\n' : '';
+}
+
+function formatFormulaNames() {
+  return ytTools.HOOK_FORMULAS.map(f => f.name).join(', ');
 }
 
 /* ---------- Gemini ---------- */
@@ -229,19 +247,23 @@ const script = {
   temperature: 0.8,
   system:
     'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
-    'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the voice of the example scripts if given. ' +
-    'Answer with JSON only: {"hooks":[string,string,string],"script":string,"caption":string}. ' +
-    'Exactly 3 hooks, each 12 words or fewer: one question, one bold claim, one that starts with the result. ' +
-    '"script" is 90 to 170 words and works after any of the hooks. "caption" is under 300 characters.',
+    'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the creator voice if given. ' +
+    'No channel intro, no "welcome back", no subscribe pitch in the opening. ' +
+    'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
+    'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
+    'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
+    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
+      formatVoice(input.voice) +
+      (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
       'Source text (the only facts you may use):\n' + input.sourceText;
   },
   validate(raw, input) {
     const errors = [];
     const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
-    if (hooks.length !== 3) errors.push('Give exactly 3 hooks.');
+    if (hooks.length < 3 || hooks.length > 5) errors.push('Give 3 to 5 hooks.');
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
@@ -258,7 +280,12 @@ const script = {
       if (missing.length && !/\[CHECK\]/.test(s)) { flagged.push({ sentence: s, numbers: missing }); return s + ' [CHECK]'; }
       return s;
     }).join(' ');
-    return { ok: true, value: { hooks, script: checked, caption, flagged, needsCheck: flagged.length > 0 } };
+    const hookScores = ytTools.scoreHooks(hooks);
+    const rankedHooks = hookScores.map(h => h.hook);
+    return {
+      ok: true,
+      value: { hooks: rankedHooks, hookScores, script: checked, caption, flagged, needsCheck: flagged.length > 0 }
+    };
   }
 };
 
@@ -267,12 +294,16 @@ const script = {
 const title = {
   temperature: 0.8,
   system:
-    'You write YouTube titles and a thumbnail brief. The title must be about what the video really shows. ' +
-    'No promise the script does not keep. Answer with JSON only: ' +
-    '{"titles":[string,string,string],"thumbnail":string,"description":string}. ' +
-    'Each title is 70 characters or fewer. "thumbnail" is one sentence under 200 characters naming what is in the picture and the 3 words on it. ' +
-    '"description" is 2 or 3 sentences.',
-  prompt(input) { return 'Topic: ' + input.topic + '\nScript:\n' + input.script; },
+    'You write YouTube titles and a thumbnail pairing as one unit. The thumbnail text must NOT repeat words from the title (different words, same promise), and must be 3 words or fewer. ' +
+    'Prefer a concrete number, name, or date over vague adjectives. Aim for 60 characters or fewer (and keep the main subject inside the first 40 characters for mobile feeds). ' +
+    'Answer with JSON only: {"titles":[string,string,string],"thumbText":string,"thumbnail":string,"description":string}. ' +
+    'Each title is 70 characters or fewer. "thumbText" is 1 to 3 words for the thumbnail image. ' +
+    '"thumbnail" is one sentence under 200 characters describing the visual, expression, and contrast. "description" is 2 or 3 sentences.',
+  prompt(input) {
+    return 'Topic: ' + input.topic + '\n' +
+      formatVoice(input.voice) +
+      'Script:\n' + input.script;
+  },
   validate(raw, input) {
     const errors = [];
     const titles = Array.isArray(raw && raw.titles) ? raw.titles.map(t => String(t).trim()).filter(Boolean) : [];
@@ -288,10 +319,86 @@ const title = {
     const thumb = String((raw && raw.thumbnail) || '').trim();
     if (!thumb) errors.push('The thumbnail brief is empty.');
     if (thumb.length > 200) errors.push('The thumbnail brief is longer than 200 characters.');
+    const thumbText = String((raw && raw.thumbText) || '').trim().slice(0, 60);
     const description = String((raw && raw.description) || '').trim();
     if (!description) errors.push('The description is empty.');
     if (errors.length) return { ok: false, errors };
-    return { ok: true, value: { titles, thumbnail: thumb, description } };
+    const titleChecks = titles.map(t => ytTools.checkTitle(t, thumbText));
+    return { ok: true, value: { titles, thumbText, thumbnail: thumb, description, titleChecks } };
+  }
+};
+
+/* ---------- SEO agent ---------- */
+
+const seo = {
+  temperature: 0.5,
+  system:
+    'You write search-facing YouTube descriptions, disambiguating tags, and target search queries. ' +
+    'The first 2 lines of the description are the search snippet above "...more" and must carry the exact words viewers search for. ' +
+    'Include chapters if provided. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). ' +
+    'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
+    '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
+  prompt(input) {
+    return 'Title: ' + input.title + '\n' +
+      formatVoice(input.voice) +
+      (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
+      (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
+      'Script:\n' + input.script;
+  },
+  validate(raw, input) {
+    const errors = [];
+    const description = String((raw && raw.description) || '').trim();
+    if (!description) errors.push('The description is empty.');
+    if (description.length > 5000) errors.push('The description is longer than 5000 characters.');
+    const tags = Array.isArray(raw && raw.tags)
+      ? [...new Set(raw.tags.map(t => String(t).trim().slice(0, 30)).filter(Boolean))].slice(0, 15)
+      : [];
+    if (tags.length < 3) errors.push('Give 3 to 15 disambiguating tags.');
+    const queries = Array.isArray(raw && raw.queries)
+      ? raw.queries.map(q => String(q).trim()).filter(Boolean).slice(0, 3)
+      : [];
+    if (queries.length !== 3) errors.push('Give exactly 3 target search queries.');
+    if (errors.length) return { ok: false, errors };
+
+    const head = (String(input.title || '') + ' ' + description.split(/\r?\n/).slice(0, 2).join(' ')).toLowerCase();
+    const queryChecks = queries.map(q => {
+      const words = [...significantWords(q)];
+      const matched = words.length ? words.filter(w => head.includes(w)) : [];
+      return { query: q, matched: words.length > 0 && matched.length >= Math.min(2, words.length) };
+    });
+    return { ok: true, value: { description, tags, queries, queryChecks } };
+  }
+};
+
+/* ---------- Shorts extractor agent ---------- */
+
+const shorts = {
+  temperature: 0.7,
+  system:
+    'You find self-contained vertical YouTube Shorts inside a longer video script or transcript. ' +
+    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, a visual note [ON SCREEN: ...], and a 1 to 3 word thumbnail text. ' +
+    'Answer with JSON only: {"shorts":[{"hook":string,"script":string,"thumbText":string}]}. Give 1 to 3 Shorts.',
+  prompt(input) {
+    return 'Topic: ' + input.topic + '\n' +
+      formatVoice(input.voice) +
+      'Source material:\n' + (input.transcript || input.script);
+  },
+  validate(raw) {
+    const errors = [];
+    const list = Array.isArray(raw && raw.shorts) ? raw.shorts : [];
+    if (!list.length || list.length > 3) errors.push('Give 1 to 3 Shorts.');
+    const items = list.slice(0, 3).map((item, i) => {
+      const hook = String((item && item.hook) || '').trim();
+      const body = String((item && item.script) || '').trim();
+      const thumbText = String((item && item.thumbText) || '').trim().slice(0, 40);
+      if (!hook) errors.push('Short ' + (i + 1) + ' needs a hook.');
+      if (wordCount(hook) > 12) errors.push('Short ' + (i + 1) + ' hook has more than 12 words.');
+      if (wordCount(body) < 15) errors.push('Short ' + (i + 1) + ' script is too short.');
+      if (!thumbText) errors.push('Short ' + (i + 1) + ' needs thumbText.');
+      return { hook, script: body, thumbText, hookScore: ytTools.scoreHook(hook) };
+    });
+    if (errors.length) return { ok: false, errors };
+    return { ok: true, value: { shorts: items } };
   }
 };
 
@@ -334,18 +441,20 @@ function computeInsights(videos) {
 
 /* ---------- the whole thing, one call each ---------- */
 
-const AGENTS = { research, script, title };
+const AGENTS = { research, script, title, seo, shorts };
 
 function makeApi(options) {
   const base = Object.assign({ apiKey: process.env.GEMINI_API_KEY }, options);
   return {
     research: input => runAgent(research, input, base),
     script: input => runAgent(script, input, base),
-    title: input => runAgent(title, input, base)
+    title: input => runAgent(title, input, base),
+    seo: input => runAgent(seo, input, base),
+    shorts: input => runAgent(shorts, input, base)
   };
 }
 
 module.exports = {
   AGENTS, DEFAULT_MODEL, FALLBACK_MODELS, thinkingFor, isGemini3, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
-  _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson }
+  _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson, formatVoice }
 };
