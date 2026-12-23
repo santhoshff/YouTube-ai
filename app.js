@@ -89,7 +89,7 @@
   var animateNext = true;  // play the entrance only when the page changes, not on every refresh
   var updateReady = false; // a newer version of the app is on the server
   var myBuild = window.__BUILD__ || '';
-  var conn = { youtube: { configured: false, connected: false, uploadOn: false, channel: '', privacy: 'private' }, calls: { configured: false } };
+  var conn = { youtube: { configured: false, connected: false, uploadOn: false, channel: '', privacy: 'private' }, calls: { configured: false }, ring: { configured: false, topic: '' } };
   var posting = {};
   var hookLabText = '';
   var studioTranscript = '';
@@ -101,6 +101,16 @@
   var swipeJson = '';
   var swipeMin = 1.5;
   var thumbDrafts = {};
+  var activeCall = null;
+  var pendingCallId = null;
+  var dismissedRings = {};
+  var ringTimer = null;
+  var speechRec = null;
+
+  function syncTeamStatuses() {
+    TEAM[0][2] = (conn.calls && conn.calls.configured) || (conn.ring && conn.ring.configured) ? 'Ready' : 'Not connected';
+    TEAM[6][2] = (conn.youtube && conn.youtube.connected && conn.youtube.uploadOn) ? 'Ready' : 'Not connected';
+  }
 
   function readToken() { try { return window.localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function writeToken(t) {
@@ -116,7 +126,7 @@
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (b) {
           if (res.status === 401 && path !== '/api/login') { writeToken(''); state = null; }
-          if (b && b.conn) conn = b.conn;
+          if (b && b.conn) { conn = b.conn; syncTeamStatuses(); }
           return { status: res.status, body: b };
         });
       });
@@ -183,7 +193,7 @@
   function refresh() {
     if (!token || inflight > 0) return Promise.resolve();
     return api('/api/state', 'GET').then(function (r) {
-      if (r.status === 200) { state = r.body.state; offline = false; }
+      if (r.status === 200) { state = r.body.state; offline = false; checkIncomingRing(); }
       else if (r.status !== 401) { offline = true; }
       if (!typing()) render();
     }).catch(function () { offline = true; if (!typing()) render(); });
@@ -336,16 +346,29 @@
   }
 
   function connectionsCard() {
-    var y = conn.youtube, c = conn.calls;
+    var y = conn.youtube, c = conn.calls, r = conn.ring || { configured: false, topic: '' };
     var yLine = !y.configured ? 'Not set up on the server yet.'
       : !y.connected ? 'Not connected.'
       : 'Connected' + (y.channel ? ' to ' + esc(y.channel) : '') + (y.uploadOn ? '. Uploads go up as ' + esc(y.privacy) + '.' : '. Uploading is switched off on the server.');
     var yBtn = !y.configured ? ''
       : y.connected ? '<button class="btn small" type="button" data-yt="disconnect">Disconnect</button>'
       : '<button class="btn small primary' + (busy.ytconnect ? ' working' : '') + '" type="button" data-yt="connect"' + (busy.ytconnect ? ' disabled' : '') + '>Connect YouTube</button>';
+
+    var rLine = r.configured
+      ? 'Ready ($0 forever). Topic: ' + esc(r.topic) + '. Subscribe in the free ntfy Android app so your phone rings loudly.'
+      : 'Off ($0 forever via ntfy.sh + in-app Voice Call).';
+    var rBtns = r.configured
+      ? '<div class="file-row">' +
+          '<button class="btn small" type="button" data-copy-text="' + esc(r.topic) + '">Copy topic</button>' +
+          '<button class="btn small" type="button" data-ring-test="1">Test ring</button>' +
+          '<button class="btn small" type="button" data-ring-disable="1">Turn off</button>' +
+        '</div>'
+      : '<button class="btn small primary" type="button" data-ring-enable="1">Turn on Free Ring</button>';
+
     return '<section class="section" aria-labelledby="conh"><h2 id="conh">Connections</h2><div class="card">' +
       '<ul class="team"><li><div><b>YouTube</b><span>' + yLine + '</span></div>' + yBtn + '</li>' +
-      '<li><div><b>Phone calls</b><span>' + (c.configured ? 'Ready. Use Call me on a video that needs your OK.' : 'Not set up yet. Needs a phone number on the voice service.') + '</span></div></li></ul></div></section>';
+      '<li><div><b>Free Manager Ring (ntfy.sh)</b><span>' + rLine + '</span></div>' + rBtns + '</li>' +
+      '<li><div><b>ElevenLabs SIM Calls (optional)</b><span>' + (c.configured ? 'Ready. Calling your phone via ElevenLabs.' : 'Optional paid SIM calling is not configured.') + '</span></div></li></ul></div></section>';
   }
 
   function approvalCard(v, now, ctx) {
@@ -392,8 +415,12 @@
           (busy['post' + v.id] ? 'Uploading, please wait' : 'Post now (' + esc(conn.youtube.privacy) + ' on YouTube)') + '</button>' : '') +
         '<button class="btn" type="button" data-cmd="undo ' + v.id + '">Take back my OK</button>' + stopBtn;
     }
-    if (need && conn.calls.configured) {
-      actions += '<button class="btn' + (busy['call' + v.id] ? ' working' : '') + '" type="button" data-call="' + v.id + '"' + (busy['call' + v.id] ? ' disabled aria-busy="true"' : '') + '>' + (busy['call' + v.id] ? 'Calling you' : 'Call me about this') + '</button>';
+    if (need && (conn.calls.configured || (conn.ring && conn.ring.configured))) {
+      var callLabel = conn.calls.configured ? 'Call me about this' : 'Ring my phone now';
+      actions += '<button class="btn' + (busy['call' + v.id] ? ' working' : '') + '" type="button" data-call="' + v.id + '"' + (busy['call' + v.id] ? ' disabled aria-busy="true"' : '') + '>' + (busy['call' + v.id] ? 'Ringing phone' : callLabel) + '</button>';
+    }
+    if (need) {
+      actions += '<button class="btn" type="button" data-voice-call="' + v.id + '">Answer Voice Call</button>';
     }
 
     var call = v.callbackAt ? '<p class="vmeta">The manager calls back at ' + esc(G.clock(new Date(v.callbackAt))) + '.</p>' : '';
@@ -850,6 +877,187 @@
   }
   window.addEventListener('reelworks3d', function () { if (state) sync3d(new Date()); });
 
+  /* ---------- in-app voice manager call ---------- */
+
+  function stopRingTone() {
+    if (ringTimer) { clearInterval(ringTimer); ringTimer = null; }
+  }
+
+  function playRingPulse() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      var ctx = new Ctx();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      osc.frequency.setValueAtTime(480, ctx.currentTime + 0.15);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.45);
+    } catch (e) { /* ignore autoplay restrictions */ }
+  }
+
+  function startRingTone() {
+    stopRingTone();
+    playRingPulse();
+    ringTimer = setInterval(playRingPulse, 2400);
+  }
+
+  function stopListening() {
+    if (speechRec) {
+      try { speechRec.abort(); } catch (e) { /* ignore */ }
+      speechRec = null;
+    }
+  }
+
+  function speakManager(text, onEnd) {
+    try {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'en-IN';
+        u.rate = 1.0;
+        var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        var pick = voices.filter(function (v) { return /en-IN/i.test(v.lang); })[0] ||
+                   voices.filter(function (v) { return /^en/i.test(v.lang) && /female|samantha|victoria|google/i.test(v.name); })[0];
+        if (pick) u.voice = pick;
+        if (onEnd) u.onend = onEnd;
+        window.speechSynthesis.speak(u);
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    if (onEnd) onEnd();
+  }
+
+  function startListening(id) {
+    stopListening();
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || !activeCall || activeCall.id !== id) return;
+    try {
+      var rec = new SR();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = function (ev) {
+        var heard = ev.results && ev.results[0] && ev.results[0][0] ? String(ev.results[0][0].transcript || '').trim() : '';
+        if (!activeCall || activeCall.id !== id) return;
+        activeCall.heard = heard;
+        var low = heard.toLowerCase();
+        if (/\b(yes|yeah|approve|post|go ahead|ok|okay)\b/.test(low)) {
+          finishCallDecision(id, 'approve');
+        } else if (/\b(wait|later|minute|hold)\b/.test(low)) {
+          finishCallDecision(id, 'wait');
+        } else if (/\b(no|reject|stop|cancel|don't|dont)\b/.test(low)) {
+          finishCallDecision(id, 'reject');
+        } else {
+          activeCall.statusText = 'Heard: "' + heard + '". Tap a button below or say Yes, Wait, or No.';
+          render();
+        }
+      };
+      rec.onerror = function () { /* user can always tap buttons */ };
+      rec.start();
+      speechRec = rec;
+    } catch (e) { /* mic unavailable */ }
+  }
+
+  function openCallModal(id, autoAnswered) {
+    var v = findVideo(id);
+    if (!v || v.status !== 'awaiting') return;
+    activeCall = { id: id, answered: !!autoAnswered, heard: '', statusText: autoAnswered ? 'Speaking...' : 'Incoming call from Meera...' };
+    if (autoAnswered) answerCall(id);
+    else { startRingTone(); render(); }
+  }
+
+  function answerCall(id) {
+    stopRingTone();
+    var v = findVideo(id);
+    if (!v) { closeCallModal(true); return; }
+    var now = new Date();
+    var e = G.evaluate(v, ctxFor(now));
+    var when = e.nextSlot || (v.scheduledAt ? new Date(v.scheduledAt) : null);
+    var whenStr = when ? (G.dayWord(when, now) + ' at ' + G.clock(when)) : 'the next slot';
+    activeCall = { id: id, answered: true, heard: '', statusText: 'Meera is speaking... Say Yes, Wait, or No (or tap below).' };
+    render();
+    var prompt = 'Hi Santhosh, this is Meera from the factory. Video number ' + v.id + ', ' + v.title +
+      ', is ready for your final approval, planned for ' + whenStr + '. Shall I post it, wait 30 minutes, or not post it?';
+    speakManager(prompt, function () {
+      if (activeCall && activeCall.id === id) startListening(id);
+    });
+  }
+
+  function closeCallModal(markDismissed) {
+    stopRingTone();
+    stopListening();
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    if (markDismissed && activeCall) {
+      var v = findVideo(activeCall.id);
+      if (v && v.ringAt) dismissedRings[v.id + '@' + v.ringAt] = true;
+    }
+    activeCall = null;
+    render();
+  }
+
+  function finishCallDecision(id, decision) {
+    stopRingTone();
+    stopListening();
+    var sayBack = decision === 'approve'
+      ? 'Got it, approved. Posting automatically.'
+      : decision === 'wait'
+      ? 'Okay, I will ring back in 30 minutes.'
+      : 'Understood, leaving it unapproved.';
+    speakManager(sayBack);
+    activeCall = null;
+    act({ type: 'ring_decision', id: id, decision: decision, minutes: 30 });
+  }
+
+  function checkIncomingRing() {
+    if (!state || activeCall) return;
+    if (pendingCallId) {
+      var pid = pendingCallId;
+      pendingCallId = null;
+      if (findVideo(pid)) { openCallModal(pid, false); return; }
+    }
+    var nowMs = Date.now();
+    for (var i = 0; i < state.videos.length; i++) {
+      var v = state.videos[i];
+      if (!inQueue(v) || v.ok === 'yes' || !v.ringAt) continue;
+      if (nowMs - new Date(v.ringAt).getTime() > 15 * 60000) continue;
+      if (dismissedRings[v.id + '@' + v.ringAt]) continue;
+      openCallModal(v.id, false);
+      return;
+    }
+  }
+
+  function renderCallModal() {
+    if (!activeCall) return '';
+    var v = findVideo(activeCall.id);
+    if (!v) return '';
+    if (!activeCall.answered) {
+      return '<div class="call-modal" role="dialog" aria-modal="true" aria-label="Incoming call from Meera">' +
+        '<div class="call-who"><div class="call-avatar" aria-hidden="true">M</div>' +
+        '<h2>Meera · Manager</h2><p>Incoming voice call about video #' + v.id + ': "' + esc(v.title) + '"</p></div>' +
+        '<div class="call-box"><small>Planned ' + esc(whenText(v.scheduledAt, new Date())) + '</small><p>' + esc(v.caption) + '</p></div>' +
+        '<div class="call-btns"><div class="row">' +
+        '<button class="btn call-btn-stop" type="button" data-call-decline="1">Decline</button>' +
+        '<button class="btn call-btn-go" type="button" data-call-answer="1">Answer</button>' +
+        '</div></div></div>';
+    }
+    return '<div class="call-modal" role="dialog" aria-modal="true" aria-label="Manager call in progress">' +
+      '<div class="call-who"><div class="call-avatar" aria-hidden="true">M</div>' +
+      '<h2>Meera · On Call</h2><p>Video #' + v.id + ': "' + esc(v.title) + '"</p></div>' +
+      '<div class="call-box"><small>' + esc(activeCall.statusText || '') + '</small>' +
+      '<p class="call-heard">' + (activeCall.heard ? 'You said: "' + esc(activeCall.heard) + '"' : '') + '</p></div>' +
+      '<div class="call-btns">' +
+      '<button class="btn call-btn-go" type="button" data-call-decide="approve">Yes, Approve & Post</button>' +
+      '<div class="row">' +
+      '<button class="btn call-btn-ghost" type="button" data-call-decide="wait">Wait 30 min</button>' +
+      '<button class="btn call-btn-stop" type="button" data-call-decide="reject">No, Don\'t Post</button>' +
+      '</div><button class="btn call-btn-ghost" type="button" data-call-decline="1">End call</button></div></div>';
+  }
+
   /* ---------- render ---------- */
 
   function render() {
@@ -877,7 +1085,7 @@
     if (offline) banners += '<div class="banner stop" role="status">Cannot reach the server. You are looking at the last saved view.</div>';
     if (state.paused) banners += '<div class="banner stop" role="status">The factory is paused. Nothing will post until you resume.</div>';
     if (notice) banners += '<div class="banner ' + (notice.bad ? 'stop' : 'note') + '" role="status">' + esc(notice.text) + '</div>';
-    main.innerHTML = banners + views[tab](now);
+    main.innerHTML = banners + views[tab](now) + renderCallModal();
     main.classList.toggle('enter', animateNext);
     animateNext = false;
 
@@ -896,10 +1104,14 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-autopilot],[data-cron],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-autopilot],[data-cron],[data-ring-enable],[data-ring-disable],[data-ring-test],[data-copy-text],[data-voice-call],[data-call-answer],[data-call-decline],[data-call-decide],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
     if (el && el.hasAttribute('data-reload')) { applyLiveUpdate(); return; }
     if (el && el.hasAttribute('data-check-update')) { checkUpdate(true); return; }
     if (!el || !state) return;
+    if (el.hasAttribute('data-call-answer') && activeCall) { answerCall(activeCall.id); return; }
+    if (el.hasAttribute('data-call-decline')) { closeCallModal(true); return; }
+    if (el.hasAttribute('data-call-decide') && activeCall) { finishCallDecision(activeCall.id, el.getAttribute('data-call-decide')); return; }
+    if (el.hasAttribute('data-voice-call')) { openCallModal(Number(el.getAttribute('data-voice-call')), true); return; }
     if (el.id === 'pause') { run(state.paused ? 'resume' : 'pause'); return; }
     if (el.hasAttribute('data-tab')) {
       tab = el.getAttribute('data-tab');
@@ -963,8 +1175,25 @@
       }
       return;
     }
+    if (el.hasAttribute('data-copy-text')) {
+      var txt = el.getAttribute('data-copy-text');
+      if (txt && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function () {
+          notice = { text: 'Topic copied: ' + txt, bad: false };
+          render();
+        }).catch(function () { /* ignore */ });
+      }
+      return;
+    }
     if (el.hasAttribute('data-signout')) { writeToken(''); state = null; say = { text: '', bad: false }; notice = null; render(); return; }
     if (inflight > 0) return; // one change at a time
+    if (el.hasAttribute('data-ring-enable')) {
+      var rnd = 'reelworks-' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+      act({ type: 'ring_setup', topic: rnd });
+      return;
+    }
+    if (el.hasAttribute('data-ring-disable')) { act({ type: 'ring_setup', enabled: false }); return; }
+    if (el.hasAttribute('data-ring-test')) { door('/api/call', { test: true }, 'ringtest'); return; }
     if (el.hasAttribute('data-autopilot')) {
       var onNow = !(state.settings && state.settings.autopilot === false);
       act({ type: 'autopilot', enabled: !onNow });
@@ -1127,7 +1356,12 @@
     }
   } catch (e) { /* ignore */ }
   var fromHash = (window.location.hash || '').replace('#', '');
-  if (TABS.some(function (t) { return t.id === fromHash; })) tab = fromHash;
+  if (/^call=\d+$/.test(fromHash)) {
+    pendingCallId = Number(fromHash.split('=')[1]);
+    tab = 'approve';
+  } else if (TABS.some(function (t) { return t.id === fromHash; })) {
+    tab = fromHash;
+  }
   render();
   refresh();
   checkUpdate();

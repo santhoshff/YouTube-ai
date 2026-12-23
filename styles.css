@@ -457,3 +457,38 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .file-pick { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
 .file-pick input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
+/* ---------- incoming manager call overlay ---------- */
+.call-modal {
+  position: fixed; inset: 0; z-index: 50;
+  background: radial-gradient(120% 90% at 50% 15%, #193026 0%, #0e1522 70%);
+  color: #f4f7fb; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(36px + var(--sat)) 20px calc(28px + var(--sab)); text-align: center;
+}
+.call-who { display: grid; gap: 10px; justify-items: center; margin-top: 18px; }
+.call-avatar {
+  width: 84px; height: 84px; border-radius: 50%;
+  background: var(--go-lamp); color: #fff; display: grid; place-items: center;
+  font: 700 32px/1 var(--font-head);
+  box-shadow: 0 0 0 10px rgba(29, 164, 99, .22), 0 0 0 22px rgba(29, 164, 99, .1);
+  animation: pulseRing 1.8s ease-out infinite;
+}
+@keyframes pulseRing {
+  0% { box-shadow: 0 0 0 4px rgba(29, 164, 99, .35), 0 0 0 12px rgba(29, 164, 99, .15); }
+  100% { box-shadow: 0 0 0 18px rgba(29, 164, 99, 0), 0 0 0 36px rgba(29, 164, 99, 0); }
+}
+.call-who h2 { font: 700 26px/1.15 var(--font-head); color: #fff; }
+.call-who p { color: #b9c5d8; max-width: 34ch; font-size: 15px; }
+.call-box {
+  width: 100%; max-width: 440px; padding: 16px; border-radius: 16px;
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14);
+  display: grid; gap: 8px;
+}
+.call-box small { color: #9fb0c9; font-size: 13px; }
+.call-heard { font-size: 14px; color: #62d79e; min-height: 1.3em; }
+.call-btns { width: 100%; max-width: 440px; display: grid; gap: 10px; }
+.call-btns .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.call-btn-go { background: #1da463; border-color: #1da463; color: #fff; }
+.call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
+.call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
+
+
