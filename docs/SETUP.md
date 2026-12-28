@@ -15,7 +15,7 @@ Good to know
 - When `YOUTUBE_PRIVACY=public` and **Scheduling mode** is set to `YouTube publishAt`, approved Videos and Shorts are uploaded right away as scheduled private videos that YouTube flips to public at their exact planned slot — even if `/api/cron` only runs once per day.
 - Vertical Shorts automatically receive `#Shorts` in their description (if not already present) and the `shorts` tag on upload.
 - Supported video links: direct `https://...mp4` downloads, public Google Drive share links ("Anyone with the link"), and Dropbox share links (streamed through the server; limit is 256 MB and 60 seconds).
-- Optional **Custom thumbnail URL** (`JPG`/`PNG`, recommended `1280×720`, max `4 MB`): uploaded via `thumbnails.set` (uses the existing `youtube.upload` scope; for Shorts, YouTube applies custom thumbnails reliably only after video processing completes).
+- Optional **Custom thumbnail URL** (`JPG`/`PNG`, recommended `1280×720`, max `2 MB`): uploaded via `thumbnails.set` (uses the existing `youtube.upload` scope; for Shorts, YouTube applies custom thumbnails reliably only after video processing completes).
 - You can pick a custom publish date/time when creating a Short or Video, or adjust it anytime under **Approve → Change publish slot**.
 - A test-mode Google sign-in expires after 7 days. Publish the consent screen to "In production" to avoid reconnecting weekly.
 - **Live View Target Tracker**: uses the existing `youtube.readonly` scope (no reconnect needed) to sync views, likes, comments, and views/hour from YouTube Data API v3 on **Report → Sync YouTube stats** and automatically inside Autopilot every 30 minutes. Top-performing scripts and live format/hook lessons are fed back into the script agent automatically.
