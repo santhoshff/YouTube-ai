@@ -385,7 +385,7 @@
     var minRd = st.minReadiness || 70;
     var canSched = !!(conn.youtube && conn.youtube.canSchedule);
 
-    return '<section class="section" aria-labelledby="autoh"><h2 id="autoh">Autopilot & 1M Target</h2><div class="card">' +
+    return '<section class="section" aria-labelledby="autoh"><h2 id="autoh">Autopilot & ' + esc(fmtCompact(target)) + ' Target</h2><div class="card">' +
       '<div class="day-head"><div><b>Hands-free pipeline (Shorts + Videos)</b><p class="vmeta">Researches topics, writes scripts, titles, SEO, extracts Shorts, syncs YouTube views, and posts or schedules uploads.</p></div>' +
       '<span class="chip ' + (on ? 'go' : 'hold') + '">' + (on ? 'ON' : 'OFF') + '</span></div>' +
       '<div class="metric-row" style="margin-top:12px">' +
@@ -397,7 +397,7 @@
       '<button class="btn small" type="button" data-autopilot="1">' + (on ? 'Turn Autopilot off' : 'Turn Autopilot on') + '</button>' +
       '</div>' +
       '<details class="gates" style="margin-top:10px" data-key="postcfg"' + (openKeys.postcfg ? ' open' : '') + '>' +
-      '<summary>Posting & 1M target settings</summary>' +
+      '<summary>Posting & ' + esc(fmtCompact(target)) + ' target settings</summary>' +
       '<form class="edit" id="postsettingsform" autocomplete="off">' +
       '<div class="row"><div><label for="ps-max">Max posts per day (1-10)</label><input id="ps-max" name="maxPerDay" type="number" min="1" max="10" value="' + cap + '"></div>' +
       '<div><label for="ps-target">View target per video</label><input id="ps-target" name="targetViews" type="number" min="1000" max="100000000" step="1000" value="' + target + '"></div></div>' +
@@ -434,6 +434,14 @@
       '<ul class="team"><li><div><b>YouTube</b><span>' + yLine + '</span></div>' + yBtn + '</li>' +
       '<li><div><b>Free Manager Ring (ntfy.sh)</b><span>' + rLine + '</span></div>' + rBtns + '</li>' +
       '<li><div><b>ElevenLabs SIM Calls (optional)</b><span>' + (c.configured ? 'Ready. Calling your phone via ElevenLabs.' : 'Optional paid SIM calling is not configured.') + '</span></div></li></ul></div></section>';
+  }
+
+  function toLocalInputValue(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
   function approvalCard(v, now, ctx) {
@@ -494,6 +502,12 @@
     }
 
     var call = v.callbackAt ? '<p class="vmeta">The manager calls back at ' + esc(G.clock(new Date(v.callbackAt))) + '.</p>' : '';
+    var resched = '<details class="gates" style="margin-top:8px" data-key="rs' + v.id + '"' + (openKeys['rs' + v.id] ? ' open' : '') + '>' +
+      '<summary>Change publish slot</summary>' +
+      '<form class="edit" data-reschedform="' + v.id + '">' +
+      '<label for="rs-at-' + v.id + '">Publish date & time (outside 10 pm–7 am IST)</label>' +
+      '<input id="rs-at-' + v.id + '" name="scheduledAt" type="datetime-local" value="' + esc(toLocalInputValue(tgate.next ? tgate.next.toISOString() : v.scheduledAt)) + '" required>' +
+      '<button class="btn small" type="submit">Set slot</button></form></details>';
 
     return '<article class="card' + (state.paused ? ' paused' : '') + '" aria-labelledby="v' + v.id + '">' +
       '<div class="vhead"><div class="thumb' + (isShort(v) ? ' short' : '') + '" style="--h:' + hueOf(v.id) + '" aria-hidden="true">' + (isShort(v) ? 'S' : '#') + v.id + '</div>' +
@@ -503,7 +517,8 @@
       '<p class="caption">' + esc(v.caption) + '</p>' + call +
       '<div class="panel-lamps"><div class="lamps' + (e.gates.length > 5 ? ' six' : '') + '" role="group" aria-label="Gates before posting">' + lamps + '</div>' +
       '<p class="status-line ' + statusKind + '">' + esc(status) + '</p>' +
-      '<details class="gates" data-key="g' + v.id + '"' + (openKeys['g' + v.id] ? ' open' : '') + '><summary>See all five gates</summary><ul class="gate-list">' + list + '</ul></details></div>' +
+      '<details class="gates" data-key="g' + v.id + '"' + (openKeys['g' + v.id] ? ' open' : '') + '><summary>See all five gates</summary><ul class="gate-list">' + list + '</ul></details>' +
+      resched + '</div>' +
       '<div class="actions">' + actions + '</div></article>';
   }
 
@@ -660,6 +675,10 @@
       '<input id="nv-tags" name="tags" maxlength="500" placeholder="ai tools, shorts, youtube">' +
       '<label for="nv-file">Video link (optional now — direct .mp4, Google Drive, or Dropbox)</label>' +
       '<input id="nv-file" name="file" maxlength="500" placeholder="https://...">' +
+      '<div class="row"><div><label for="nv-thumburl">Custom thumbnail URL (optional JPG/PNG)</label>' +
+      '<input id="nv-thumburl" name="thumbnailUrl" maxlength="500" placeholder="https://...jpg"></div>' +
+      '<div><label for="nv-at">Publish time (optional)</label>' +
+      '<input id="nv-at" name="scheduledAt" type="datetime-local"></div></div>' +
       '<button class="btn small primary" type="submit">Add to queue</button>' +
       '</form></details></section>';
   }
@@ -722,13 +741,15 @@
             ? '<div class="tags">' + v.tags.map(function (tg) { return '<span class="tag">' + esc(tg) + '</span>'; }).join('') + '</div>'
             : '';
 
-          if (v.description || (v.tags && v.tags.length) || curThumb) {
+          if (v.description || (v.tags && v.tags.length) || curThumb || v.thumbnailUrl) {
             body += queriesHtml +
               '<form class="edit" data-seoform="' + v.id + '">' +
               '<label for="desc-' + v.id + '">YouTube Description (first 2 lines = search snippet)</label>' +
               '<textarea id="desc-' + v.id + '" name="description" maxlength="5000">' + esc(v.description || '') + '</textarea>' +
               '<label for="tags-' + v.id + '">Tags (comma-separated, up to 15)</label>' +
               '<input id="tags-' + v.id + '" name="tags" maxlength="500" placeholder="ai tools, youtube automation, shorts" value="' + esc((v.tags || []).join(', ')) + '">' +
+              '<label for="thumburl-' + v.id + '">Custom thumbnail URL (optional JPG/PNG, 1280×720)</label>' +
+              '<input id="thumburl-' + v.id + '" name="thumbnailUrl" maxlength="500" placeholder="https://...jpg" value="' + esc(v.thumbnailUrl || '') + '">' +
               seoTagsHtml +
               '<button class="btn small" type="submit">Save SEO & thumbnail text</button></form>';
           }
@@ -862,7 +883,7 @@
     var bestViews = withViews.length ? Math.max.apply(null, withViews.map(function (v) { return v.views; })) : 0;
     var canSync = !!(conn.youtube && conn.youtube.connected);
     var rows = allPosted.slice().sort(function (a, b) { return (b.views || 0) - (a.views || 0); });
-    return '<section class="section"><h2>1M View Target Tracker</h2><div class="card">' +
+    return '<section class="section"><h2>' + esc(fmtCompact(target)) + ' View Target Tracker</h2><div class="card">' +
       '<div class="metric-row">' +
       '<div class="metric"><b>' + esc(fmtCompact(totalViews)) + '</b><small>Total views</small></div>' +
       '<div class="metric"><b>' + esc(fmtCompact(bestViews)) + '</b><small>Best upload</small></div>' +
@@ -1456,15 +1477,19 @@
       return;
     }
     if (f.id === 'createform') {
+      var rawAt = f.elements.scheduledAt ? f.elements.scheduledAt.value : '';
+      var isoAt = rawAt ? (function () { var d = new Date(rawAt); return isNaN(d.getTime()) ? undefined : d.toISOString(); })() : undefined;
       act({
         type: 'create_video',
         format: f.elements.format.value,
         title: f.elements.title.value,
         thumbText: f.elements.thumbText.value,
+        thumbnailUrl: f.elements.thumbnailUrl ? f.elements.thumbnailUrl.value : '',
         caption: f.elements.caption.value,
         script: f.elements.script.value,
         tags: f.elements.tags.value,
-        file: f.elements.file.value
+        file: f.elements.file.value,
+        scheduledAt: isoAt
       }).then(function (r) {
         if (r && r.status === 200 && r.body && r.body.ok) {
           openKeys.newvid = false;
@@ -1491,6 +1516,23 @@
       act({ type: 'caption', id: Number(f.getAttribute('data-capform')), caption: f.elements.caption.value });
       return;
     }
+    if (f.hasAttribute('data-reschedform')) {
+      var rsid = Number(f.getAttribute('data-reschedform'));
+      var rRaw = f.elements.scheduledAt ? f.elements.scheduledAt.value : '';
+      var rDate = rRaw ? new Date(rRaw) : null;
+      if (!rDate || isNaN(rDate.getTime())) {
+        notice = { text: 'Pick a valid date and time.', bad: true };
+        render();
+        return;
+      }
+      act({ type: 'reschedule', id: rsid, scheduledAt: rDate.toISOString() }).then(function (r) {
+        if (r && r.status === 200 && r.body && r.body.ok) {
+          openKeys['rs' + rsid] = false;
+          render();
+        }
+      });
+      return;
+    }
     if (f.hasAttribute('data-seoform')) {
       var sid = Number(f.getAttribute('data-seoform'));
       var tin = document.getElementById('thumbin-' + sid);
@@ -1499,6 +1541,7 @@
         id: sid,
         description: f.elements.description.value,
         tags: f.elements.tags.value,
+        thumbnailUrl: f.elements.thumbnailUrl ? f.elements.thumbnailUrl.value : undefined,
         thumbText: tin ? tin.value : undefined
       });
       return;

@@ -140,6 +140,32 @@ test('scoreReadiness ranks complete clean Short above draft with [CHECK] and mis
   assert.ok(weak.blockers.some(b => b.id === 'facts'));
   assert.ok(weak.blockers.some(b => b.id === 'media'));
 });
+test('scoreReadiness credits 120-word Shorts and custom thumbnailUrl on videos', () => {
+  const words120 = Array(120).fill('word').join(' ');
+  const s = T.scoreReadiness({
+    format: 'short',
+    title: '3 tools that save 5 hours weekly',
+    thumbText: 'FREE STACK',
+    script: words120,
+    description: '3 tools that save 5 hours weekly. #Shorts',
+    tags: ['ai', 'shorts', 'tools'],
+    file: 'https://cdn.example.com/s.mp4'
+  });
+  const fmt = s.checks.find(c => c.id === 'format');
+  assert.strictEqual(fmt.score, 10);
+  const v = T.scoreReadiness({
+    format: 'video',
+    title: '3 tools that save 5 hours weekly',
+    thumbText: 'FREE STACK',
+    thumbnailUrl: 'https://cdn.example.com/thumb.jpg',
+    script: words120,
+    description: '0:00 Intro\nDetailed guide to three tools that save five hours every week.',
+    tags: ['ai', 'tools', 'youtube'],
+    file: 'https://cdn.example.com/v.mp4'
+  });
+  const pkg = v.checks.find(c => c.id === 'packaging');
+  assert.ok(/custom thumb/.test(pkg.detail));
+});
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -767,7 +767,9 @@
 
     // 2. Title + thumbnail pairing (0-25)
     var tc = v.title ? checkTitle(v.title, v.thumbText || '') : null;
-    var packPts = tc ? Math.round(clamp(tc.score, 0, 100) * 0.25) : 0;
+    var basePack = tc ? Math.round(clamp(tc.score, 0, 100) * 0.25) : 0;
+    var hasCustomThumb = isHttpsLink(v.thumbnailUrl);
+    var packPts = Math.min(25, basePack + (hasCustomThumb && format !== 'short' ? 2 : 0));
     var packPass = !!(tc && tc.score >= 65);
     checks.push({
       id: 'packaging',
@@ -775,7 +777,9 @@
       pass: packPass,
       score: packPts,
       max: 25,
-      detail: tc ? (tc.score + '/100' + (tc.issues.length ? ' · ' + tc.issues[0].message : ' · clean pairing')) : 'Add a title'
+      detail: tc
+        ? (tc.score + '/100' + (hasCustomThumb ? ' · custom thumb' : '') + (tc.issues.length ? ' · ' + tc.issues[0].message : ' · clean pairing'))
+        : 'Add a title'
     });
 
     // 3. SEO metadata (0-20)
@@ -806,7 +810,7 @@
     if (format === 'short') {
       var hasTag = hasShortsTag((v.title || '') + ' ' + (v.caption || '') + ' ' + (v.description || ''));
       if (hasTag) fmtPts += 5;
-      if (scriptWords >= 15 && scriptWords <= 90) fmtPts += 5;
+      if (scriptWords >= 15 && scriptWords <= 180) fmtPts += 5;
       else if (scriptWords === 0 && String(v.caption || '').trim().length > 0) fmtPts += 4;
       fmtDetail = (hasTag ? '#Shorts set' : 'Will add #Shorts on upload') + (scriptWords ? (' · ' + scriptWords + 'w script') : '');
     } else {
