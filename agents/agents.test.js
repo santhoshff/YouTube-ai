@@ -345,6 +345,28 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.strictEqual(ins.bestFormula.formula, 'The Statistic');
     assert.ok(/Shorts/.test(ins.summary) && /The Statistic/.test(ins.summary));
   });
+  await test('script agent allows 180-900 words for long-form videos and passes format/targetViews', async () => {
+    const log = [];
+    const g = goodScript();
+    g.script = words(250);
+    const r = await A.makeApi(opts([g], log)).script({
+      topic: 'AI tools', sourceText: SOURCE_TEXT, format: 'video', targetViews: 1000000
+    });
+    assert.ok(r.ok && r.value.format === 'video');
+    const prompt = JSON.parse(log[0].init.body).contents[0].parts[0].text;
+    assert.ok(/long-form Video/.test(prompt) && /1,000,000/.test(prompt));
+  });
+  await test('seo agent passes Short format and shorts extractor preserves loopLine', async () => {
+    const seoLog = [];
+    const sr = await A.makeApi(opts([{
+      description: 'Free captions tip #Shorts', tags: ['captions', 'shorts', 'ai'], queries: ['free captions', 'ai shorts', 'caption tip']
+    }], seoLog)).seo({ title: 'Free captions', script: words(40), format: 'short' });
+    assert.ok(sr.ok && /#Shorts/.test(JSON.parse(seoLog[0].init.body).contents[0].parts[0].text));
+    const sh = await A.makeApi(opts([{
+      shorts: [{ hook: 'Stop paying for captions today.', script: words(25), loopLine: 'And that is why you should...', thumbText: 'ZERO COST' }]
+    }])).shorts({ topic: 'Free captions', script: words(60) });
+    assert.ok(sh.ok && sh.value.shorts[0].loopLine === 'And that is why you should...');
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

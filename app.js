@@ -570,8 +570,9 @@
         '<div><h2>' + esc(t.title) + '</h2><p class="vmeta">' + esc(t.why) + '</p></div></div>' +
         '<div class="bar" aria-hidden="true"><i style="width:' + t.score + '%"></i></div>' +
         '<p class="facts">' + esc(t.basis) + '</p>' + sourceLinks(t.urls) +
-        (t.taken ? '<p><span class="chip go">Added as a video</span></p>'
-          : '<button class="btn" type="button" data-take="' + esc(t.id) + '">Make this video</button>') +
+        (t.taken ? '<p><span class="chip go">Added to queue</span></p>'
+          : '<div class="row"><button class="btn primary" type="button" data-take="' + esc(t.id) + '" data-format="short">Make Short</button>' +
+            '<button class="btn" type="button" data-take="' + esc(t.id) + '" data-format="video">Make Video</button></div>') +
         '</article>';
     }).join('') + '</div>';
     return h;
@@ -610,12 +611,20 @@
       '</ul></div>';
   }
 
+  function renderUrlHint(link) {
+    if (!YT || typeof YT.hintVideoUrl !== 'function') return '';
+    var val = String(link || '').trim();
+    if (!val) return '';
+    var h = YT.hintVideoUrl(val);
+    return '<p class="' + (h.ok ? 'help' : 'warn') + '">' + esc(h.message) + '</p>';
+  }
+
   function hookLabCard() {
     var lines = hookLabText.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     var scores = YT && lines.length ? YT.scoreHooks(lines) : [];
     return '<section class="section"><details class="card gates" data-key="hooklab"' + (openKeys.hooklab ? ' open' : '') + '>' +
       '<summary>Hook Scorer Lab (21 formulas)</summary>' +
-      '<div class="edit"><p class="help">Paste one or more hook lines below to score them against the 5-property panel (Specificity, Address, Stakes, Curiosity, BreVITY) and 21 YouTube hook formulas.</p>' +
+      '<div class="edit"><p class="help">Paste one or more hook lines below to score them against the 5-property panel (Specificity, Address, Stakes, Curiosity, Brevity) and 21 YouTube hook formulas.</p>' +
       '<textarea id="hooklab-in" maxlength="2000" placeholder="97% of channels quit before video 30. Here is what the other 3% do.">' + esc(hookLabText) + '</textarea>' +
       '<button class="btn small primary" type="button" data-run-hooklab="1">Score hooks</button>' +
       (scores.length ? renderHookPanels(scores) : '') +
@@ -674,7 +683,8 @@
       '<label for="nv-tags">Tags (comma-separated, up to 15)</label>' +
       '<input id="nv-tags" name="tags" maxlength="500" placeholder="ai tools, shorts, youtube">' +
       '<label for="nv-file">Video link (optional now — direct .mp4, Google Drive, or Dropbox)</label>' +
-      '<input id="nv-file" name="file" maxlength="500" placeholder="https://...">' +
+      '<input id="nv-file" name="file" data-urlhint="new" maxlength="500" placeholder="https://cdn.example.com/short.mp4">' +
+      '<div id="urlhint-new"></div>' +
       '<div class="row"><div><label for="nv-thumburl">Custom thumbnail URL (optional JPG/PNG)</label>' +
       '<input id="nv-thumburl" name="thumbnailUrl" maxlength="500" placeholder="https://...jpg"></div>' +
       '<div><label for="nv-at">Publish time (optional)</label>' +
@@ -762,6 +772,7 @@
                 return '<li class="hook-item"><div class="hook-top"><span class="hook-text">' + esc(sh.hook) + '</span>' +
                   (hs ? '<span class="chip ' + hookChipClass(hs.band) + '">' + esc(hs.band) + ' ' + hs.verdict + '</span>' : '') + '</div>' +
                   '<p class="vmeta">' + esc(sh.script) + '</p>' +
+                  (sh.loopLine ? '<p class="vmeta"><b>Loop:</b> ' + esc(sh.loopLine) + '</p>' : '') +
                   '<div class="hook-meta"><span>Thumb: <b>' + esc(sh.thumbText) + '</b></span>' + (hs ? '<span>· Formula: ' + esc(hs.formula) + '</span>' : '') + '</div>' +
                   '<div class="file-row" style="margin-top:6px">' +
                   (queued ? '<span class="chip go">Queued as S' + sh.queuedVideoId + '</span>'
@@ -771,7 +782,8 @@
           }
 
           body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited ' + (isShort(v) ? 'vertical Short' : 'video') + ': link') + '</label>' +
-            '<input id="file' + v.id + '" name="file" maxlength="500" placeholder="https://... (direct .mp4, Google Drive, or Dropbox)" value="' + esc(v.file || '') + '">' +
+            '<input id="file' + v.id + '" name="file" data-urlhint="' + v.id + '" maxlength="500" placeholder="https://cdn.example.com/video.mp4" value="' + esc(v.file || '') + '">' +
+            '<div id="urlhint-' + v.id + '">' + renderUrlHint(v.file) + '</div>' +
             '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for auto-post / OK') + '</button>' +
             '<p class="help">Paste a direct .mp4 link, public Google Drive share link ("Anyone with the link"), or Dropbox link. Saving triggers auto-approve or rings Meera right away.</p></form>';
         }
@@ -1415,7 +1427,11 @@
       setTimeout(function () { if (pendingStop === id) { pendingStop = null; render(); } }, 5000);
       return;
     }
-    if (el.hasAttribute('data-take')) { act({ type: 'take', topicId: el.getAttribute('data-take') }); return; }
+    if (el.hasAttribute('data-take')) {
+      var fmt = el.getAttribute('data-format') === 'short' ? 'short' : 'video';
+      act({ type: 'take', topicId: el.getAttribute('data-take'), format: fmt });
+      return;
+    }
     if (el.hasAttribute('data-title')) {
       act({ type: 'title', id: Number(el.getAttribute('data-title')), index: Number(el.getAttribute('data-index')) });
       return;
@@ -1559,6 +1575,10 @@
       var v = findVideo(vid);
       var box = document.getElementById('titlelint-' + vid);
       if (v && box) box.innerHTML = renderTitleLint(v.title, t.value);
+    }
+    if (t && t.hasAttribute && t.hasAttribute('data-urlhint')) {
+      var ubox = document.getElementById('urlhint-' + t.getAttribute('data-urlhint'));
+      if (ubox) ubox.innerHTML = renderUrlHint(t.value);
     }
   });
 

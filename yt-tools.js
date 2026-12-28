@@ -858,6 +858,45 @@
     return { score: score, band: band, format: format, checks: checks, blockers: blockers };
   }
 
+  function hintVideoUrl(link) {
+    var s = String(link || '').trim();
+    if (!s) return { ok: false, kind: 'empty', message: 'Paste a public https:// .mp4, Google Drive, or Dropbox link.' };
+    if (/^http:\/\//i.test(s)) {
+      return { ok: false, kind: 'http', message: 'Link must start with https:// (not http://).' };
+    }
+    if (!/^https:\/\//i.test(s)) {
+      return { ok: false, kind: 'local', message: 'YouTube upload needs a public https:// link (not a local file name).' };
+    }
+    var u;
+    try { u = new URL(s); } catch (e) {
+      return { ok: false, kind: 'invalid', message: 'That does not look like a valid web address.' };
+    }
+    var h = u.hostname.toLowerCase();
+    if (/(^|\.)(youtube\.com|youtu\.be)$/.test(h)) {
+      return { ok: false, kind: 'youtube', message: 'That is a YouTube page link. Paste the downloadable .mp4 link instead.' };
+    }
+    var gd = s.match(/^https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+             s.match(/^https:\/\/drive\.google\.com\/(?:open|uc)\?.*?\bid=([a-zA-Z0-9_-]+)/i);
+    if (gd && !/usercontent\.google\.com/i.test(h)) {
+      return {
+        ok: true,
+        kind: 'gdrive',
+        message: 'Google Drive link detected (converted automatically — set sharing to "Anyone with the link"). For large files, Cloudflare R2 / S3 direct .mp4 links are most reliable.'
+      };
+    }
+    if (/(^|\.)dropbox\.com$/.test(h) && u.searchParams.get('dl') !== '1') {
+      return {
+        ok: true,
+        kind: 'dropbox',
+        message: 'Dropbox link detected (dl=1 will be set automatically on upload).'
+      };
+    }
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^\d+\.\d+\.\d+\.\d+$/.test(h) || !h.includes('.')) {
+      return { ok: false, kind: 'private', message: 'Use a public web host (not localhost or an IP address).' };
+    }
+    return { ok: true, kind: 'ok', message: 'Valid public https:// video link.' };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -872,6 +911,7 @@
     isShortFormat: isShortFormat,
     hasShortsTag: hasShortsTag,
     ensureShortsTag: ensureShortsTag,
-    scoreReadiness: scoreReadiness
+    scoreReadiness: scoreReadiness,
+    hintVideoUrl: hintVideoUrl
   };
 });

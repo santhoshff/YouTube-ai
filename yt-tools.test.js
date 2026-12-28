@@ -166,6 +166,19 @@ test('scoreReadiness credits 120-word Shorts and custom thumbnailUrl on videos',
   const pkg = v.checks.find(c => c.id === 'packaging');
   assert.ok(/custom thumb/.test(pkg.detail));
 });
+test('hintVideoUrl flags invalid links and notes Drive/Dropbox auto-conversion', () => {
+  assert.strictEqual(T.hintVideoUrl('https://cdn.example.com/v.mp4').ok, true);
+  assert.strictEqual(T.hintVideoUrl('http://cdn.example.com/v.mp4').ok, false);
+  assert.strictEqual(T.hintVideoUrl('video.mp4').ok, false);
+  assert.strictEqual(T.hintVideoUrl('https://youtube.com/watch?v=abc123').ok, false);
+  assert.strictEqual(T.hintVideoUrl('https://localhost/v.mp4').ok, false);
+  const gd = T.hintVideoUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view');
+  assert.strictEqual(gd.ok, true);
+  assert.strictEqual(gd.kind, 'gdrive');
+  const db = T.hintVideoUrl('https://www.dropbox.com/s/abc/v.mp4?dl=0');
+  assert.strictEqual(db.ok, true);
+  assert.strictEqual(db.kind, 'dropbox');
+});
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
