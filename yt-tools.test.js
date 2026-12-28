@@ -107,5 +107,68 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+test('Shorts tag and Google Drive direct download normalizer', () => {
+  assert.strictEqual(T.hasShortsTag('Free AI tip #Shorts'), true);
+  assert.strictEqual(T.hasShortsTag('Normal video title'), false);
+  assert.strictEqual(T.ensureShortsTag('Free AI tip'), 'Free AI tip #Shorts');
+  assert.strictEqual(T.ensureShortsTag('Already #shorts', 40), 'Already #shorts');
+
+  const g1 = T.normalizeVideoUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view?usp=sharing');
+  assert.strictEqual(g1.converted, true);
+  assert.strictEqual(g1.url, 'https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQr&export=download&confirm=t');
+
+  const g2 = T.normalizeVideoUrl('https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQr');
+  assert.strictEqual(g2.converted, true);
+
+  const direct = T.normalizeVideoUrl('https://cdn.example.com/clip.mp4');
+  assert.strictEqual(direct.converted, false);
+  assert.strictEqual(direct.url, 'https://cdn.example.com/clip.mp4');
+});
+
+test('scoreReadiness rates complete Short higher than bare draft', () => {
+  const strongShort = T.scoreReadiness({
+    format: 'short',
+    title: '3 free AI tools that cut your editing #Shorts',
+    thumbText: 'ZERO COST',
+    hooks: ['97% of your editing time disappears with these 3 free tools.'],
+    script: Array(45).fill('word').join(' '),
+    description: 'Stop wasting hours editing Shorts. Use these 3 free AI apps right now. #Shorts',
+    tags: ['shorts', 'ai tools', 'editing'],
+    queryChecks: [{ query: 'free ai editing tools', matched: true }],
+    caption: 'Try these 3 free apps.',
+    file: 'https://cdn.example.com/short.mp4',
+    needsCheck: false
+  });
+  const bareDraft = T.scoreReadiness({
+    format: 'short',
+    title: 'My cool video',
+    script: 'Too short [CHECK]',
+    file: 'local.mp4'
+  });
+  assert.ok(strongShort.score >= 80, 'expected >=80, got ' + strongShort.score);
+  assert.strictEqual(strongShort.band, 'VIRAL-READY');
+  assert.ok(bareDraft.score < 40);
+  assert.strictEqual(bareDraft.band, 'NEEDS WORK');
+  assert.ok(bareDraft.fixes.length >= 3);
+});
+
+test('computeTargetProgress computes 1M target, velocity, engagement, and format split', () => {
+  const now = Date.parse('2026-12-28T12:00:00Z');
+  const p = T.computeTargetProgress([
+    { id: 1, title: 'Hit Short', format: 'short', status: 'posted', postedAt: '2026-12-27T12:00:00Z', views: 1200000, likes: 60000, comments: 2000 },
+    { id: 2, title: 'Main Vid', format: 'video', status: 'posted', postedAt: '2026-12-26T12:00:00Z', views: 200000, likes: 10000, comments: 500 },
+    { id: 3, title: 'Queued', format: 'short', status: 'awaiting', views: 999999 }
+  ], 1000000, now);
+  assert.strictEqual(p.postedCount, 2);
+  assert.strictEqual(p.trackedCount, 2);
+  assert.strictEqual(p.atTarget, 1);
+  assert.strictEqual(p.totalViews, 1400000);
+  assert.strictEqual(p.byFormat.short.avgViews, 1200000);
+  assert.strictEqual(p.byFormat.video.avgViews, 200000);
+  assert.strictEqual(p.rows[0].tier, 'TARGET HIT');
+  assert.strictEqual(p.rows[0].velocityPerHour, 50000);
+  assert.ok(p.rows[0].engagementRate > 5);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

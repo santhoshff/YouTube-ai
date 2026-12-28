@@ -1,0 +1,26 @@
+name: Autopilot Cron
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    env:
+      REELWORKS_URL: ${{ secrets.REELWORKS_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Run Reelworks Autopilot tick
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not set; skipping Autopilot tick."
+            exit 0
+          fi
+          BASE="${REELWORKS_URL:-https://reelworks-teal.vercel.app}"
+          BASE="${BASE%/}"
+          curl -fsS --max-time 55 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$BASE/api/cron" | head -c 1000
+          echo ""
