@@ -325,12 +325,33 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.strictEqual(r.value.queryChecks[0].matched, true);
     assert.strictEqual(r.value.queryChecks[2].matched, false);
   });
-  await test('shorts agent extracts scored Shorts', async () => {
+  await test('shorts agent extracts scored Shorts with loopLine', async () => {
     const r = await A.makeApi(opts([{
-      shorts: [{ hook: 'Stop paying for captions when this tool is free.', script: words(25), thumbText: 'ZERO COST' }]
+      shorts: [{ hook: 'Stop paying for captions when this tool is free.', script: words(25), loopLine: 'And that is why you should check this first.', thumbText: 'ZERO COST' }]
     }])).shorts({ topic: 'Free captions', script: words(60) });
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
+    assert.ok(/check this first/.test(r.value.shorts[0].loopLine));
+  });
+  await test('script agent accepts longer scripts for long-form video format', async () => {
+    const log = [];
+    const longBody = words(250);
+    const r = await A.makeApi(opts([{ hooks: ['h1', 'h2', 'h3'], script: longBody, caption: 'Full breakdown' }], log)).script({
+      topic: 'AI workflow', sourceText: SOURCE_TEXT, format: 'video', targetViews: 1000000
+    });
+    assert.ok(r.ok && r.value.format === 'video');
+    const promptTxt = JSON.parse(log[0].init.body).contents[0].parts[0].text;
+    assert.ok(/long-form Video/.test(promptTxt) && /1,000,000/.test(promptTxt));
+  });
+  await test('seo agent passes Short format into prompt', async () => {
+    const log = [];
+    const r = await A.makeApi(opts([{
+      description: 'Free captions tool #Shorts',
+      tags: ['captions', 'shorts', 'ai'],
+      queries: ['free captions', 'captions shorts', 'ai subtitles']
+    }], log)).seo({ title: 'Free captions', script: words(40), format: 'short' });
+    assert.ok(r.ok);
+    assert.ok(/YouTube Short/.test(JSON.parse(log[0].init.body).contents[0].parts[0].text));
   });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

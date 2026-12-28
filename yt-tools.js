@@ -716,6 +716,150 @@
     };
   }
 
+  /* ---------- 7. Viral Readiness Score (0-100) ---------- */
+
+  function countWords(s) {
+    var m = String(s || '').trim().match(/\S+/g);
+    return m ? m.length : 0;
+  }
+
+  function scoreViralReadiness(video, opts) {
+    var v = video || {};
+    var o = opts || {};
+    var fmt = (v.format === 'short' || v.kind === 'short') ? 'short' : 'video';
+    var fixes = [];
+
+    // 1. Hook strength (30 pts)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length) {
+      bestHook = v.hookScores[0];
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (v.title) {
+      bestHook = scoreHook(v.title);
+    }
+    var hookRaw = bestHook ? bestHook.verdict : 0;
+    var hookPts = Math.round((hookRaw / 100) * 30);
+    if (!v.hooks || !v.hooks.length) fixes.push('Write hooks with the script agent to score the opening line.');
+    else if (hookRaw < 72 && bestHook) fixes.push('Strengthen hook (' + bestHook.weakest.toLowerCase() + '): ' + bestHook.fix + '.');
+
+    // 2. Title + Thumbnail pairing (25 pts)
+    var titleCheck = v.title ? checkTitle(v.title, v.thumbText || '') : { score: 0, issues: [] };
+    var titlePts = Math.round((titleCheck.score / 100) * 25);
+    if (!String(v.thumbText || '').trim()) fixes.push('Add 1-3 word thumbnail overlay text (different words from title).');
+    else if (titleCheck.score < 75 && titleCheck.issues && titleCheck.issues.length) {
+      fixes.push('Title/thumb: ' + titleCheck.issues[0].message + '.');
+    }
+
+    // 3. SEO & Discoverability (20 pts)
+    var desc = String(v.description || v.caption || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var seoPts = 0;
+    if (desc.split(/\r?\n/)[0] && desc.length >= 40) seoPts += 8;
+    else fixes.push('Write a keyword-rich description (first 2 lines carry search terms).');
+    if (tags.length >= 5) seoPts += 6;
+    else if (tags.length >= 3) seoPts += 4;
+    else fixes.push('Add 5-15 disambiguating SEO tags.');
+    if (Array.isArray(v.queryChecks) && v.queryChecks.length) {
+      var matched = v.queryChecks.filter(function (q) { return q && q.matched; }).length;
+      seoPts += Math.round((matched / v.queryChecks.length) * 6);
+    } else if (tags.length >= 3 && desc.length >= 40) {
+      seoPts += 3;
+    }
+
+    // 4. Retention & Format fit (15 pts)
+    var scriptText = String(v.script || '').trim();
+    var wc = countWords(scriptText);
+    var hasOnScreen = /\[ON SCREEN\s*:/i.test(scriptText);
+    var hasShortsTag = /#shorts\b/i.test(String(v.title || '') + ' ' + String(v.caption || '') + ' ' + String(v.description || ''));
+    var hasChapters = /\b0:00\b/.test(String(v.description || ''));
+    var fmtPts = 0;
+    if (fmt === 'short') {
+      if (wc >= 35 && wc <= 170) fmtPts += 6;
+      else if (wc >= 15 && wc <= 210) fmtPts += 3;
+      else fixes.push('Tighten Short script to 35-170 words (20-60 seconds).');
+      if (hasOnScreen || v.thumbText) fmtPts += 5;
+      else fixes.push('Add [ON SCREEN: ...] visual cues for fast scroll-stopping pacing.');
+      if (hasShortsTag) fmtPts += 4;
+      else fixes.push('Include #Shorts in caption or description (auto-added on upload).');
+    } else {
+      if (wc >= 180) fmtPts += 6;
+      else if (wc >= 90) fmtPts += 3;
+      else fixes.push('Expand long-form script past 180 words for watch-time depth.');
+      if (hasOnScreen) fmtPts += 5;
+      else fixes.push('Add [ON SCREEN: ...] visual pattern-interrupt cues.');
+      if (hasChapters) fmtPts += 4;
+      else fixes.push('Add 0:00 YouTube chapters in the description for search & retention.');
+    }
+
+    // 5. Topic Trend Signal (10 pts)
+    var tScore = Number.isFinite(Number(v.topicScore)) ? Number(v.topicScore)
+      : Number.isFinite(Number(o.topicScore)) ? Number(o.topicScore) : null;
+    var trendPts = tScore !== null ? Math.round(clamp(tScore, 0, 100) / 100 * 10) : 5;
+
+    var total = clamp(hookPts + titlePts + seoPts + fmtPts + trendPts, 0, 100);
+    var grade = total >= 80 ? 'VIRAL READY' : total >= 65 ? 'GOOD' : 'NEEDS WORK';
+    return {
+      score: total,
+      grade: grade,
+      format: fmt,
+      parts: {
+        hook: hookPts,
+        title: titlePts,
+        seo: seoPts,
+        format: fmtPts,
+        trend: trendPts
+      },
+      fixes: fixes.slice(0, 4)
+    };
+  }
+
+  /* ---------- 8. Direct Video Link Helper ---------- */
+
+  function hintVideoUrl(link) {
+    var s = String(link || '').trim();
+    if (!s) return { ok: false, kind: 'empty', message: 'Paste a direct public https:// .mp4 video link.' };
+    if (/^http:\/\//i.test(s)) {
+      return { ok: false, kind: 'http', message: 'Link must start with https:// (not http://).' };
+    }
+    if (!/^https:\/\//i.test(s)) {
+      return { ok: false, kind: 'local', message: 'YouTube upload needs a public https:// .mp4 link (not a local file name).' };
+    }
+    var u;
+    try { u = new URL(s); } catch (e) {
+      return { ok: false, kind: 'invalid', message: 'That does not look like a valid web address.' };
+    }
+    var h = u.hostname.toLowerCase();
+    if (/(^|\.)(youtube\.com|youtu\.be)$/.test(h)) {
+      return { ok: false, kind: 'youtube', message: 'That is a YouTube page link. Paste the raw .mp4 download file link instead.' };
+    }
+    var gd = s.match(/^https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+             s.match(/^https:\/\/drive\.google\.com\/(?:open|uc)\?.*?\bid=([a-zA-Z0-9_-]+)/i);
+    if (gd && !/usercontent\.google\.com/i.test(h)) {
+      var direct = 'https://drive.usercontent.google.com/download?id=' + gd[1] + '&export=download&confirm=t';
+      return {
+        ok: false,
+        kind: 'gdrive',
+        suggestedUrl: direct,
+        message: 'Google Drive share links open a web page, not a video stream. Use Cloudflare R2, Supabase Storage, or GitHub Releases for reliable uploads (or try the direct download link).'
+      };
+    }
+    if (/(^|\.)dropbox\.com$/.test(h) && u.searchParams.get('dl') !== '1') {
+      var db = new URL(u.toString());
+      db.searchParams.set('dl', '1');
+      return {
+        ok: false,
+        kind: 'dropbox',
+        suggestedUrl: db.toString(),
+        message: 'Change dl=0 to dl=1 on Dropbox links so the server gets the raw video file.'
+      };
+    }
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^\d+\.\d+\.\d+\.\d+$/.test(h) || !h.includes('.')) {
+      return { ok: false, kind: 'private', message: 'Use a public web host (not localhost or an IP address).' };
+    }
+    return { ok: true, kind: 'ok', message: 'Valid https:// link format.' };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -726,6 +870,8 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    scoreViralReadiness: scoreViralReadiness,
+    hintVideoUrl: hintVideoUrl
   };
 });

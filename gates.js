@@ -131,10 +131,11 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
+    var maxPerDay = (Number.isInteger(ctx.maxPerDay) && ctx.maxPerDay >= 1 && ctx.maxPerDay <= 20) ? ctx.maxPerDay : MAX_PER_DAY;
     var used = postedToday(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < maxPerDay,
+      detail: used + ' of ' + maxPerDay + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
