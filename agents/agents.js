@@ -254,20 +254,24 @@ const script = {
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
     '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isShort = input.format === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (9:16 vertical, under 60 seconds, punchy loopable ending)' : 'YouTube Video') + '\n' +
+      'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
-      (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
+      (input.examples && input.examples.length ? 'Top-performing example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
       'Source text (the only facts you may use):\n' + input.sourceText;
   },
   validate(raw, input) {
     const errors = [];
+    const isShort = input && input.format === 'short';
     const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
     if (hooks.length < 3 || hooks.length > 5) errors.push('Give 3 to 5 hooks.');
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    const minWords = isShort ? 45 : 90;
+    if (words < minWords || words > 170) errors.push('The script has ' + words + ' words. It needs ' + minWords + ' to 170.');
     const caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
@@ -339,7 +343,9 @@ const seo = {
     'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
     '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
   prompt(input) {
-    return 'Title: ' + input.title + '\n' +
+    const isShort = input.format === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (include #Shorts in the description and Shorts-relevant tags)' : 'YouTube Video') + '\n' +
+      'Title: ' + input.title + '\n' +
       formatVoice(input.voice) +
       (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
       (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
@@ -347,10 +353,11 @@ const seo = {
   },
   validate(raw, input) {
     const errors = [];
-    const description = String((raw && raw.description) || '').trim();
+    const isShort = input && input.format === 'short';
+    let description = String((raw && raw.description) || '').trim();
     if (!description) errors.push('The description is empty.');
     if (description.length > 5000) errors.push('The description is longer than 5000 characters.');
-    const tags = Array.isArray(raw && raw.tags)
+    let tags = Array.isArray(raw && raw.tags)
       ? [...new Set(raw.tags.map(t => String(t).trim().slice(0, 30)).filter(Boolean))].slice(0, 15)
       : [];
     if (tags.length < 3) errors.push('Give 3 to 15 disambiguating tags.');
@@ -359,6 +366,15 @@ const seo = {
       : [];
     if (queries.length !== 3) errors.push('Give exactly 3 target search queries.');
     if (errors.length) return { ok: false, errors };
+
+    if (isShort) {
+      if (!ytTools.hasShortsTag(String(input.title || '')) && !ytTools.hasShortsTag(description)) {
+        description = ytTools.ensureShortsTag(description, 5000);
+      }
+      if (!tags.some(t => /^shorts?$/i.test(t))) {
+        tags = ['shorts'].concat(tags).slice(0, 15);
+      }
+    }
 
     const head = (String(input.title || '') + ' ' + description.split(/\r?\n/).slice(0, 2).join(' ')).toLowerCase();
     const queryChecks = queries.map(q => {

@@ -332,6 +332,24 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('script agent accepts shorter 45-170 word scripts when format is short', async () => {
+    const g = goodScript();
+    g.script = words(55);
+    const r = await A.makeApi(opts([g])).script({ topic: 'Free captions', sourceText: SOURCE_TEXT, format: 'short' });
+    assert.ok(r.ok, 'expected ok for 55-word Short script');
+    const bad = await A.makeApi(opts([g, g])).script({ topic: 'Free captions', sourceText: SOURCE_TEXT, format: 'video' });
+    assert.strictEqual(bad.ok, false, '55 words should still fail for standard video');
+  });
+  await test('seo agent auto-adds #Shorts and shorts tag when format is short', async () => {
+    const r = await A.makeApi(opts([{
+      description: 'Fast AI editing workflow on your phone.',
+      tags: ['ai tools', 'editing', 'phone'],
+      queries: ['fast ai editing', 'editing on phone', 'ai workflow']
+    }])).seo({ title: 'Fast AI editing', script: words(40), format: 'short' });
+    assert.ok(r.ok);
+    assert.ok(/#Shorts\b/i.test(r.value.description));
+    assert.ok(r.value.tags.includes('shorts'));
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
