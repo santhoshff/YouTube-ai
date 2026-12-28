@@ -107,5 +107,54 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('Viral Readiness & Direct Video Link Helper');
+test('scoreViralReadiness scores a well-packaged Short higher than a bare draft', () => {
+  const strong = T.scoreViralReadiness({
+    format: 'short',
+    title: '7 AI tools that cut editing time in half',
+    thumbText: 'STOP EDITING',
+    hooks: ['If you waste 4 hours editing, stop doing this before you quit'],
+    script: '[ON SCREEN: timer] ' + 'word '.repeat(85),
+    caption: 'Try this #Shorts',
+    description: '7 AI tools that cut editing time in half for creators.\nSave this workflow before your next upload. #Shorts',
+    tags: ['ai tools', 'editing', 'youtube', 'shorts', 'creators'],
+    queryChecks: [{ query: 'ai tools editing', matched: true }, { query: 'youtube shorts workflow', matched: true }],
+    topicScore: 80
+  });
+  const bare = T.scoreViralReadiness({ format: 'short', title: 'New video', script: 'Hi.' });
+  assert.ok(strong.score >= 80 && strong.grade === 'VIRAL READY', 'got ' + strong.score);
+  assert.ok(bare.score < 50 && bare.grade === 'NEEDS WORK');
+  assert.ok(bare.fixes.length > 0);
+});
+
+test('scoreViralReadiness checks long-form video depth and 0:00 chapters', () => {
+  const v = T.scoreViralReadiness({
+    format: 'video',
+    title: 'How I automated editing in 7 days',
+    thumbText: 'ZERO HOURS',
+    hooks: ['97% of channels quit before video 30 unless you fix this'],
+    script: '[ON SCREEN: demo] ' + 'word '.repeat(210),
+    description: 'Full guide to automating edits.\n0:00 Intro\n1:10 Setup',
+    tags: ['youtube', 'automation', 'editing', 'ai', 'workflow']
+  });
+  assert.strictEqual(v.format, 'video');
+  assert.ok(v.parts.format === 15);
+});
+
+test('hintVideoUrl flags Google Drive, Dropbox, YouTube, http, and local filenames while accepting direct https', () => {
+  assert.strictEqual(T.hintVideoUrl('https://cdn.example.com/short.mp4').ok, true);
+  assert.strictEqual(T.hintVideoUrl('http://cdn.example.com/short.mp4').kind, 'http');
+  assert.strictEqual(T.hintVideoUrl('my-short.mp4').kind, 'local');
+  assert.strictEqual(T.hintVideoUrl('https://youtu.be/abc123').kind, 'youtube');
+  const gd = T.hintVideoUrl('https://drive.google.com/file/d/1AbCdEf_123/view?usp=sharing');
+  assert.strictEqual(gd.ok, false);
+  assert.strictEqual(gd.kind, 'gdrive');
+  assert.ok(gd.suggestedUrl.includes('drive.usercontent.google.com/download?id=1AbCdEf_123'));
+  const db = T.hintVideoUrl('https://www.dropbox.com/s/xyz/video.mp4?dl=0');
+  assert.strictEqual(db.kind, 'dropbox');
+  assert.ok(db.suggestedUrl.includes('dl=1'));
+  assert.strictEqual(T.hintVideoUrl('https://localhost/video.mp4').kind, 'private');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

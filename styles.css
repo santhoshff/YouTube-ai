@@ -84,7 +84,7 @@ body {
 }
 
 h1, h2, h3, p { margin: 0; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 ul { margin: 0; padding: 0; list-style: none; }
 
@@ -316,7 +316,7 @@ details.gates[open] summary::after { transform: rotate(-135deg) translate(-2px, 
   border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
 }
 .edit .warn, .warn { color: var(--hold); font-size: 13.5px; font-weight: 600; }
-.edit input {
+.edit input, .edit select {
   width: 100%; min-width: 0; min-height: 48px; padding: 0 12px;
   border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
 }
@@ -491,4 +491,21 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- Shorts/Videos format chips, URL hints, and 1M goal metrics ---------- */
+.chip.fmt-short { background: rgba(207, 58, 47, .14); color: #b42318; font-weight: 700; letter-spacing: .02em; }
+.chip.fmt-video { background: rgba(37, 99, 235, .13); color: #1d4ed8; font-weight: 700; letter-spacing: .02em; }
+@media (prefers-color-scheme: dark) {
+  .chip.fmt-short { background: rgba(248, 113, 113, .18); color: #fca5a5; }
+  .chip.fmt-video { background: rgba(96, 165, 250, .18); color: #93c5fd; }
+}
+.url-hint { font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
+.url-hint.ok { color: var(--go); }
+.url-hint.bad { color: var(--hold); }
+.metric-row.metric-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 520px) {
+  .metric-row.metric-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.rrow-top { gap: 8px; flex-wrap: wrap; }
+.rrow-top a { color: inherit; text-underline-offset: 2px; }
+.slots li { flex-wrap: wrap; }
+.slots a.t { color: inherit; text-underline-offset: 2px; }
