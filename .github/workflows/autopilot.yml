@@ -1,0 +1,24 @@
+name: Autopilot Cron
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Reelworks Autopilot
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://reelworks-teal.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::notice::CRON_SECRET repository secret is not set yet. Skipping scheduled Autopilot run."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 55 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${PUBLIC_URL%/}/api/cron"
+          echo ""

@@ -332,6 +332,41 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('computeInsights summarizes format, hook formula, and target progress', async () => {
+    const ins = A.computeInsights([
+      { id: 1, kind: 'short', format: 'short', title: '97% fail at this', views: 500000, hookFormula: 'The Statistic' },
+      { id: 2, kind: 'short', format: 'short', title: '80% miss this setting', views: 1000000, hookFormula: 'The Statistic' },
+      { id: 3, kind: 'video', format: 'video', title: 'Weekly update', views: 100000 }
+    ], { targetViews: 1000000 });
+    assert.strictEqual(ins.ready, true);
+    assert.strictEqual(ins.reachedCount, 1);
+    assert.strictEqual(ins.topProgress, 100);
+    assert.strictEqual(ins.bestFormat.format, 'short');
+    assert.strictEqual(ins.bestFormula.formula, 'The Statistic');
+    assert.ok(/Shorts/.test(ins.summary) && /The Statistic/.test(ins.summary));
+  });
+  await test('script agent allows 180-900 words for long-form videos and passes format/targetViews', async () => {
+    const log = [];
+    const g = goodScript();
+    g.script = words(250);
+    const r = await A.makeApi(opts([g], log)).script({
+      topic: 'AI tools', sourceText: SOURCE_TEXT, format: 'video', targetViews: 1000000
+    });
+    assert.ok(r.ok && r.value.format === 'video');
+    const prompt = JSON.parse(log[0].init.body).contents[0].parts[0].text;
+    assert.ok(/long-form Video/.test(prompt) && /1,000,000/.test(prompt));
+  });
+  await test('seo agent passes Short format and shorts extractor preserves loopLine', async () => {
+    const seoLog = [];
+    const sr = await A.makeApi(opts([{
+      description: 'Free captions tip #Shorts', tags: ['captions', 'shorts', 'ai'], queries: ['free captions', 'ai shorts', 'caption tip']
+    }], seoLog)).seo({ title: 'Free captions', script: words(40), format: 'short' });
+    assert.ok(sr.ok && /#Shorts/.test(JSON.parse(seoLog[0].init.body).contents[0].parts[0].text));
+    const sh = await A.makeApi(opts([{
+      shorts: [{ hook: 'Stop paying for captions today.', script: words(25), loopLine: 'And that is why you should...', thumbText: 'ZERO COST' }]
+    }])).shorts({ topic: 'Free captions', script: words(60) });
+    assert.ok(sh.ok && sh.value.shorts[0].loopLine === 'And that is why you should...');
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

@@ -137,7 +137,43 @@
     for (var i = 0; i < state.videos.length; i++) if (state.videos[i].id === id) return state.videos[i];
     return null;
   }
-  function ctxFor(now) { return { now: now, paused: state.paused, videos: state.videos }; }
+  function ctxFor(now) { return { now: now, paused: state.paused, videos: state.videos, maxPerDay: maxPerDay() }; }
+  function isShort(v) { return !!(v && (v.format === 'short' || v.kind === 'short')); }
+  function maxPerDay() { return G.resolveMaxPerDay(state && state.settings && state.settings.maxPerDay); }
+  function targetViews() {
+    var t = Number(state && state.settings && state.settings.targetViews);
+    return Number.isFinite(t) && t >= 1000 ? Math.round(t) : 1000000;
+  }
+  function fmtCompact(n) {
+    n = Number(n) || 0;
+    if (n >= 1000000) return (n / 1000000).toFixed(n >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+    return String(Math.round(n));
+  }
+  function formatChip(v) {
+    var s = isShort(v);
+    return '<span class="chip ' + (s ? 'short' : '') + '">' + (s ? 'Short' : 'Video') + '</span>';
+  }
+  function readinessChip(v) {
+    if (!YT || !YT.scoreReadiness) return '';
+    var r = YT.scoreReadiness(v);
+    var cls = r.band === 'READY' ? 'go' : r.band === 'CLOSE' ? 'hold' : 'stop';
+    return '<span class="chip ' + cls + '" title="1M Target Readiness">' + r.score + '/100 ' + esc(r.band) + '</span>';
+  }
+  function readinessPanel(v) {
+    if (!YT || !YT.scoreReadiness) return '';
+    var r = YT.scoreReadiness(v);
+    var cls = r.band === 'READY' ? 'go' : r.band === 'CLOSE' ? 'hold' : 'stop';
+    return '<details class="gates" data-key="rd' + v.id + '"' + (openKeys['rd' + v.id] ? ' open' : '') + '>' +
+      '<summary>1M readiness: ' + r.score + '/100 (' + esc(r.band) + ')</summary>' +
+      '<div class="bar" style="margin:6px 0 10px" aria-hidden="true"><i style="width:' + r.score + '%"></i></div>' +
+      '<ul class="lint-list">' + r.checks.map(function (c) {
+        return '<li class="' + (c.pass ? 'ok' : 'bad') + '">' + (c.pass ? '✓ ' : '✕ ') +
+          '<b>' + esc(c.label) + '</b> (' + c.score + '/' + c.max + ') — ' + esc(c.detail) + '</li>';
+      }).join('') + '</ul>' +
+      '<p class="help" style="margin-top:6px"><span class="chip ' + cls + '">' + esc(r.band) + '</span> ' +
+      (r.blockers.length ? 'Fix the ✕ items to raise click-through, retention, and search reach.' : 'All deterministic packaging checks pass.') + '</p></details>';
+  }
   function inQueue(v) { return v.status === 'awaiting' && v.stage === 'edited'; }
   function gate(e, id) {
     for (var i = 0; i < e.gates.length; i++) if (e.gates[i].id === id) return e.gates[i];
@@ -335,21 +371,50 @@
   }
 
   function autopilotCard() {
-    var on = !(state.settings && state.settings.autopilot === false);
-    return '<section class="section" aria-labelledby="autoh"><h2 id="autoh">Autopilot</h2><div class="card">' +
-      '<div class="day-head"><div><b>Hands-free pipeline</b><p class="vmeta">Automatically finds topics, writes scripts, titles & SEO, phones you for final approval, and posts on YouTube after your OK.</p></div>' +
+    var st = state.settings || {};
+    var on = !(st.autopilot === false);
+    var cap = maxPerDay();
+    var target = targetViews();
+    var now = new Date();
+    var usedToday = G.postedToday(state.videos, now);
+    var queueList = state.videos.filter(inQueue);
+    var qShorts = queueList.filter(isShort).length;
+    var qVideos = queueList.length - qShorts;
+    var autoAppr = st.autoApprove === true;
+    var schedMode = st.scheduleMode === 'slot' ? 'slot' : 'publishAt';
+    var minRd = st.minReadiness || 70;
+    var canSched = !!(conn.youtube && conn.youtube.canSchedule);
+
+    return '<section class="section" aria-labelledby="autoh"><h2 id="autoh">Autopilot & ' + esc(fmtCompact(target)) + ' Target</h2><div class="card">' +
+      '<div class="day-head"><div><b>Hands-free pipeline (Shorts + Videos)</b><p class="vmeta">Researches topics, writes scripts, titles, SEO, extracts Shorts, syncs YouTube views, and posts or schedules uploads.</p></div>' +
       '<span class="chip ' + (on ? 'go' : 'hold') + '">' + (on ? 'ON' : 'OFF') + '</span></div>' +
+      '<div class="metric-row" style="margin-top:12px">' +
+      '<div class="metric"><b>' + usedToday + '/' + cap + '</b><small>Posted today</small></div>' +
+      '<div class="metric"><b>' + qVideos + 'V · ' + qShorts + 'S</b><small>Ready in queue</small></div>' +
+      '<div class="metric"><b>' + esc(fmtCompact(target)) + '</b><small>View target</small></div></div>' +
       '<div class="actions" style="margin-top:12px">' +
       '<button class="btn small primary' + (busy.cron ? ' working' : '') + '" type="button" data-cron="1"' + (busy.cron ? ' disabled aria-busy="true"' : '') + '>' + (busy.cron ? 'Running autopilot' : 'Run autopilot now') + '</button>' +
       '<button class="btn small" type="button" data-autopilot="1">' + (on ? 'Turn Autopilot off' : 'Turn Autopilot on') + '</button>' +
-      '</div></div></section>';
+      '</div>' +
+      '<details class="gates" style="margin-top:10px" data-key="postcfg"' + (openKeys.postcfg ? ' open' : '') + '>' +
+      '<summary>Posting & ' + esc(fmtCompact(target)) + ' target settings</summary>' +
+      '<form class="edit" id="postsettingsform" autocomplete="off">' +
+      '<div class="row"><div><label for="ps-max">Max posts per day (1-10)</label><input id="ps-max" name="maxPerDay" type="number" min="1" max="10" value="' + cap + '"></div>' +
+      '<div><label for="ps-target">View target per video</label><input id="ps-target" name="targetViews" type="number" min="1000" max="100000000" step="1000" value="' + target + '"></div></div>' +
+      '<div class="row"><div><label for="ps-sched">Scheduling mode</label><select id="ps-sched" name="scheduleMode">' +
+      '<option value="publishAt"' + (schedMode === 'publishAt' ? ' selected' : '') + '>YouTube publishAt (exact time)</option>' +
+      '<option value="slot"' + (schedMode === 'slot' ? ' selected' : '') + '>Cron slot posting</option></select></div>' +
+      '<div><label for="ps-min">Auto-approve min score</label><input id="ps-min" name="minReadiness" type="number" min="50" max="95" value="' + minRd + '"></div></div>' +
+      '<label class="check-row"><input type="checkbox" name="autoApprove"' + (autoAppr ? ' checked' : '') + '><span><b>Auto-approve uploads</b> when readiness ≥ ' + minRd + '/100, no [CHECK] flags, and valid https:// link (otherwise rings Meera).</span></label>' +
+      '<p class="help">' + (canSched ? 'Native YouTube publishAt scheduling is active (uploads stay private until their exact slot).' : 'Note: Set YOUTUBE_PRIVACY=public on Vercel to unlock native YouTube scheduled publishing (publishAt).') + '</p>' +
+      '<button class="btn small primary" type="submit">Save posting settings</button></form></details></div></section>';
   }
 
   function connectionsCard() {
     var y = conn.youtube, c = conn.calls, r = conn.ring || { configured: false, topic: '' };
     var yLine = !y.configured ? 'Not set up on the server yet.'
       : !y.connected ? 'Not connected.'
-      : 'Connected' + (y.channel ? ' to ' + esc(y.channel) : '') + (y.uploadOn ? '. Uploads go up as ' + esc(y.privacy) + '.' : '. Uploading is switched off on the server.');
+      : 'Connected' + (y.channel ? ' to ' + esc(y.channel) : '') + (y.uploadOn ? '. Uploads go up as ' + esc(y.privacy) + (y.canSchedule ? ' (publishAt scheduling ready).' : '.') : '. Uploading is switched off on the server.');
     var yBtn = !y.configured ? ''
       : y.connected ? '<button class="btn small" type="button" data-yt="disconnect">Disconnect</button>'
       : '<button class="btn small primary' + (busy.ytconnect ? ' working' : '') + '" type="button" data-yt="connect"' + (busy.ytconnect ? ' disabled' : '') + '>Connect YouTube</button>';
@@ -371,6 +436,14 @@
       '<li><div><b>ElevenLabs SIM Calls (optional)</b><span>' + (c.configured ? 'Ready. Calling your phone via ElevenLabs.' : 'Optional paid SIM calling is not configured.') + '</span></div></li></ul></div></section>';
   }
 
+  function toLocalInputValue(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
   function approvalCard(v, now, ctx) {
     var e = G.evaluate(v, ctx);
     var need = needsYou(e);
@@ -387,7 +460,7 @@
       status = 'Approved, but the factory is paused';
       statusKind = 'stop';
     } else if (first) {
-      chip = '<span class="chip ' + (first.id === 'running' ? 'stop' : 'go') + '">Approved</span>';
+      chip = '<span class="chip ' + (first.id === 'running' ? 'stop' : 'go') + '">Approved' + (v.okBy === 'autopilot' ? ' (auto)' : '') + '</span>';
       status = first.detail;
       statusKind = first.id === 'time' ? 'go' : 'hold';
     } else {
@@ -406,6 +479,9 @@
     var actions;
     var stopLabel = pendingStop === v.id ? 'Tap again to stop it for good' : 'Stop this video';
     var stopBtn = '<button class="btn danger' + (pendingStop === v.id ? ' armed' : '') + '" type="button" data-stop="' + v.id + '">' + stopLabel + '</button>';
+    var slotAt = v.scheduledAt ? new Date(v.scheduledAt) : null;
+    var futureSlot = !!(slotAt && !isNaN(slotAt.getTime()) && slotAt.getTime() > now.getTime() + 5 * MIN && !G.isQuietHour(slotAt));
+    var canSchedNow = !need && !e.ready && !state.paused && conn.youtube.uploadOn && conn.youtube.connected && conn.youtube.canSchedule && futureSlot;
     if (need) {
       actions = '<button class="btn primary" type="button" data-cmd="ok ' + v.id + '">' + (gate(e, 'ok').pass ? 'Approve the new version' : 'OK, post it') + '</button>' +
         '<div class="row"><button class="btn" type="button" data-cmd="wait ' + v.id + ' 30">Wait 30 min</button>' + stopBtn + '</div>';
@@ -413,6 +489,8 @@
       var canPost = e.ready && conn.youtube.uploadOn && conn.youtube.connected;
       actions = (canPost ? '<button class="btn primary' + (busy['post' + v.id] ? ' working' : '') + '" type="button" data-post="' + v.id + '"' + (busy['post' + v.id] ? ' disabled aria-busy="true"' : '') + '>' +
           (busy['post' + v.id] ? 'Uploading, please wait' : 'Post now (' + esc(conn.youtube.privacy) + ' on YouTube)') + '</button>' : '') +
+        (canSchedNow ? '<button class="btn primary' + (busy['sched' + v.id] ? ' working' : '') + '" type="button" data-schedule="' + v.id + '"' + (busy['sched' + v.id] ? ' disabled aria-busy="true"' : '') + '>' +
+          (busy['sched' + v.id] ? 'Scheduling on YouTube' : 'Schedule on YouTube (' + esc(whenText(v.scheduledAt, now)) + ')') + '</button>' : '') +
         '<button class="btn" type="button" data-cmd="undo ' + v.id + '">Take back my OK</button>' + stopBtn;
     }
     if (need && (conn.calls.configured || (conn.ring && conn.ring.configured))) {
@@ -424,16 +502,23 @@
     }
 
     var call = v.callbackAt ? '<p class="vmeta">The manager calls back at ' + esc(G.clock(new Date(v.callbackAt))) + '.</p>' : '';
+    var resched = '<details class="gates" style="margin-top:8px" data-key="rs' + v.id + '"' + (openKeys['rs' + v.id] ? ' open' : '') + '>' +
+      '<summary>Change publish slot</summary>' +
+      '<form class="edit" data-reschedform="' + v.id + '">' +
+      '<label for="rs-at-' + v.id + '">Publish date & time (outside 10 pm–7 am IST)</label>' +
+      '<input id="rs-at-' + v.id + '" name="scheduledAt" type="datetime-local" value="' + esc(toLocalInputValue(tgate.next ? tgate.next.toISOString() : v.scheduledAt)) + '" required>' +
+      '<button class="btn small" type="submit">Set slot</button></form></details>';
 
     return '<article class="card' + (state.paused ? ' paused' : '') + '" aria-labelledby="v' + v.id + '">' +
-      '<div class="vhead"><div class="thumb" style="--h:' + hueOf(v.id) + '" aria-hidden="true">#' + v.id + '</div>' +
+      '<div class="vhead"><div class="thumb' + (isShort(v) ? ' short' : '') + '" style="--h:' + hueOf(v.id) + '" aria-hidden="true">' + (isShort(v) ? 'S' : '#') + v.id + '</div>' +
       '<div><h2 class="vtitle" id="v' + v.id + '">' + esc(v.title) + '</h2>' +
       '<p class="vmeta">Planned ' + esc(whenText(tgate.next ? tgate.next.toISOString() : v.scheduledAt, now)) + '</p></div></div>' +
-      '<p style="margin-top:12px">' + chip + '</p>' +
+      '<p class="chip-row" style="margin-top:12px">' + chip + ' ' + formatChip(v) + ' ' + readinessChip(v) + '</p>' +
       '<p class="caption">' + esc(v.caption) + '</p>' + call +
       '<div class="panel-lamps"><div class="lamps' + (e.gates.length > 5 ? ' six' : '') + '" role="group" aria-label="Gates before posting">' + lamps + '</div>' +
       '<p class="status-line ' + statusKind + '">' + esc(status) + '</p>' +
-      '<details class="gates" data-key="g' + v.id + '"' + (openKeys['g' + v.id] ? ' open' : '') + '><summary>See all five gates</summary><ul class="gate-list">' + list + '</ul></details></div>' +
+      '<details class="gates" data-key="g' + v.id + '"' + (openKeys['g' + v.id] ? ' open' : '') + '><summary>See all five gates</summary><ul class="gate-list">' + list + '</ul></details>' +
+      resched + '</div>' +
       '<div class="actions">' + actions + '</div></article>';
   }
 
@@ -485,8 +570,9 @@
         '<div><h2>' + esc(t.title) + '</h2><p class="vmeta">' + esc(t.why) + '</p></div></div>' +
         '<div class="bar" aria-hidden="true"><i style="width:' + t.score + '%"></i></div>' +
         '<p class="facts">' + esc(t.basis) + '</p>' + sourceLinks(t.urls) +
-        (t.taken ? '<p><span class="chip go">Added as a video</span></p>'
-          : '<button class="btn" type="button" data-take="' + esc(t.id) + '">Make this video</button>') +
+        (t.taken ? '<p><span class="chip go">Added to queue</span></p>'
+          : '<div class="row"><button class="btn primary" type="button" data-take="' + esc(t.id) + '" data-format="short">Make Short</button>' +
+            '<button class="btn" type="button" data-take="' + esc(t.id) + '" data-format="video">Make Video</button></div>') +
         '</article>';
     }).join('') + '</div>';
     return h;
@@ -525,12 +611,20 @@
       '</ul></div>';
   }
 
+  function renderUrlHint(link) {
+    if (!YT || typeof YT.hintVideoUrl !== 'function') return '';
+    var val = String(link || '').trim();
+    if (!val) return '';
+    var h = YT.hintVideoUrl(val);
+    return '<p class="' + (h.ok ? 'help' : 'warn') + '">' + esc(h.message) + '</p>';
+  }
+
   function hookLabCard() {
     var lines = hookLabText.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     var scores = YT && lines.length ? YT.scoreHooks(lines) : [];
     return '<section class="section"><details class="card gates" data-key="hooklab"' + (openKeys.hooklab ? ' open' : '') + '>' +
       '<summary>Hook Scorer Lab (21 formulas)</summary>' +
-      '<div class="edit"><p class="help">Paste one or more hook lines below to score them against the 5-property panel (Specificity, Address, Stakes, Curiosity, BreVITY) and 21 YouTube hook formulas.</p>' +
+      '<div class="edit"><p class="help">Paste one or more hook lines below to score them against the 5-property panel (Specificity, Address, Stakes, Curiosity, Brevity) and 21 YouTube hook formulas.</p>' +
       '<textarea id="hooklab-in" maxlength="2000" placeholder="97% of channels quit before video 30. Here is what the other 3% do.">' + esc(hookLabText) + '</textarea>' +
       '<button class="btn small primary" type="button" data-run-hooklab="1">Score hooks</button>' +
       (scores.length ? renderHookPanels(scores) : '') +
@@ -571,13 +665,42 @@
       '</div></details></section>';
   }
 
+  function newVideoCard() {
+    return '<section class="section" style="margin:0 0 14px"><details class="card gates" data-key="newvid"' + (openKeys.newvid ? ' open' : '') + '>' +
+      '<summary>+ New Video or Short</summary>' +
+      '<form class="edit" id="createform" autocomplete="off">' +
+      '<p class="help">Queue any finished Short or Video directly for auto-posting, or draft one without waiting for news topics.</p>' +
+      '<div class="row"><div><label for="nv-fmt">Format</label><select id="nv-fmt" name="format">' +
+      '<option value="short">YouTube Short (9:16, ≤3m)</option>' +
+      '<option value="video">Long-form Video (16:9)</option></select></div>' +
+      '<div><label for="nv-thumb">Thumb text (max 3w)</label><input id="nv-thumb" name="thumbText" maxlength="60" placeholder="e.g. STOP DOING IT"></div></div>' +
+      '<label for="nv-title">Title (under 60 chars, concrete number or hook)</label>' +
+      '<input id="nv-title" name="title" maxlength="100" required placeholder="e.g. 3 free AI tools that cut editing time by 50%">' +
+      '<label for="nv-cap">Caption (for Shorts, #Shorts is added automatically)</label>' +
+      '<textarea id="nv-cap" name="caption" maxlength="2000" placeholder="Short description and call to action..."></textarea>' +
+      '<label for="nv-script">Script (optional, improves readiness score & SEO)</label>' +
+      '<textarea id="nv-script" name="script" maxlength="8000" placeholder="Spoken lines..."></textarea>' +
+      '<label for="nv-tags">Tags (comma-separated, up to 15)</label>' +
+      '<input id="nv-tags" name="tags" maxlength="500" placeholder="ai tools, shorts, youtube">' +
+      '<label for="nv-file">Video link (optional now — direct .mp4, Google Drive, or Dropbox)</label>' +
+      '<input id="nv-file" name="file" data-urlhint="new" maxlength="500" placeholder="https://cdn.example.com/short.mp4">' +
+      '<div id="urlhint-new"></div>' +
+      '<div class="row"><div><label for="nv-thumburl">Custom thumbnail URL (optional JPG/PNG)</label>' +
+      '<input id="nv-thumburl" name="thumbnailUrl" maxlength="500" placeholder="https://...jpg"></div>' +
+      '<div><label for="nv-at">Publish time (optional)</label>' +
+      '<input id="nv-at" name="scheduledAt" type="datetime-local"></div></div>' +
+      '<button class="btn small primary" type="submit">Add to queue</button>' +
+      '</form></details></section>';
+  }
+
   function viewScripts(now) {
     var vids = state.videos.filter(function (v) { return v.status === 'awaiting'; });
     var order = { idea: 0, script: 1, filmed: 2, edited: 3 };
     vids.sort(function (a, b) { return order[a.stage] - order[b.stage] || a.id - b.id; });
-    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Every video that has not posted. Hooks are scored against 21 formulas, and titles are linted with thumbnail text.</p></div>';
+    var h = '<div class="page-head"><h1>Scripts</h1><p class="lede">Videos and Shorts awaiting upload. Hooks are scored against 21 formulas, and readiness checks target click-through, retention, and search reach.</p></div>';
+    h += newVideoCard();
     if (!vids.length) {
-      h += '<div class="empty"><b>No videos yet</b>Pick a topic on the Topics tab and it starts here.</div>';
+      h += '<div class="empty"><b>No videos yet</b>Add a Video/Short above or pick a topic on the Topics tab.</div>';
     } else {
       h += '<div class="stack">' + vids.map(function (v) {
         var changed = v.ok === 'yes' && v.okMark !== G.fingerprint(v);
@@ -612,7 +735,7 @@
           body += titles + '<div class="actions">' +
             agentBtn(v.titleOptions ? 'Write new titles' : 'Write titles and thumbnail', 'Writing titles', 'title', v.id, false) +
             agentBtn(v.tags && v.tags.length ? 'Rewrite SEO & tags' : 'Write SEO & tags', 'Writing SEO', 'seo', v.id, false) +
-            agentBtn(v.shorts && v.shorts.length ? 'Refresh Shorts' : 'Find Shorts', 'Finding Shorts', 'shorts', v.id, false) +
+            (!isShort(v) ? agentBtn(v.shorts && v.shorts.length ? 'Refresh Shorts' : 'Find Shorts', 'Finding Shorts', 'shorts', v.id, false) : '') +
             '</div>';
 
           var queriesHtml = (v.seoQueries && v.seoQueries.length)
@@ -628,36 +751,45 @@
             ? '<div class="tags">' + v.tags.map(function (tg) { return '<span class="tag">' + esc(tg) + '</span>'; }).join('') + '</div>'
             : '';
 
-          if (v.description || (v.tags && v.tags.length) || curThumb) {
+          if (v.description || (v.tags && v.tags.length) || curThumb || v.thumbnailUrl) {
             body += queriesHtml +
               '<form class="edit" data-seoform="' + v.id + '">' +
               '<label for="desc-' + v.id + '">YouTube Description (first 2 lines = search snippet)</label>' +
               '<textarea id="desc-' + v.id + '" name="description" maxlength="5000">' + esc(v.description || '') + '</textarea>' +
               '<label for="tags-' + v.id + '">Tags (comma-separated, up to 15)</label>' +
               '<input id="tags-' + v.id + '" name="tags" maxlength="500" placeholder="ai tools, youtube automation, shorts" value="' + esc((v.tags || []).join(', ')) + '">' +
+              '<label for="thumburl-' + v.id + '">Custom thumbnail URL (optional JPG/PNG, 1280×720)</label>' +
+              '<input id="thumburl-' + v.id + '" name="thumbnailUrl" maxlength="500" placeholder="https://...jpg" value="' + esc(v.thumbnailUrl || '') + '">' +
               seoTagsHtml +
               '<button class="btn small" type="submit">Save SEO & thumbnail text</button></form>';
           }
 
           if (v.shorts && v.shorts.length) {
             body += '<div class="edit"><label>Extracted Shorts (' + v.shorts.length + ')</label><ul class="hooks">' +
-              v.shorts.map(function (sh) {
+              v.shorts.map(function (sh, sidx) {
                 var hs = sh.hookScore || (YT ? YT.scoreHook(sh.hook) : null);
+                var queued = sh.queuedVideoId && findVideo(sh.queuedVideoId);
                 return '<li class="hook-item"><div class="hook-top"><span class="hook-text">' + esc(sh.hook) + '</span>' +
                   (hs ? '<span class="chip ' + hookChipClass(hs.band) + '">' + esc(hs.band) + ' ' + hs.verdict + '</span>' : '') + '</div>' +
                   '<p class="vmeta">' + esc(sh.script) + '</p>' +
-                  '<div class="hook-meta"><span>Thumb: <b>' + esc(sh.thumbText) + '</b></span>' + (hs ? '<span>· Formula: ' + esc(hs.formula) + '</span>' : '') + '</div></li>';
+                  (sh.loopLine ? '<p class="vmeta"><b>Loop:</b> ' + esc(sh.loopLine) + '</p>' : '') +
+                  '<div class="hook-meta"><span>Thumb: <b>' + esc(sh.thumbText) + '</b></span>' + (hs ? '<span>· Formula: ' + esc(hs.formula) + '</span>' : '') + '</div>' +
+                  '<div class="file-row" style="margin-top:6px">' +
+                  (queued ? '<span class="chip go">Queued as S' + sh.queuedVideoId + '</span>'
+                    : '<button class="btn small primary" type="button" data-promote-short="' + v.id + '" data-index="' + sidx + '">Queue as Short</button>') +
+                  '</div></li>';
               }).join('') + '</ul></div>';
           }
 
-          body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited video: file name or link') + '</label>' +
-            '<input id="file' + v.id + '" name="file" maxlength="500" placeholder="https://drive.google.com/..." value="' + esc(v.file || '') + '">' +
-            '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for my OK') + '</button>' +
-            '<p class="help">Paste the finished direct .mp4 link here. When Autopilot and phone calls are set up, saving immediately rings you for final approval.</p></form>';
+          body += '<form class="edit" data-attachform="' + v.id + '"><label for="file' + v.id + '">' + (v.stage === 'edited' ? 'Edited video (change it to replace)' : 'Edited ' + (isShort(v) ? 'vertical Short' : 'video') + ': link') + '</label>' +
+            '<input id="file' + v.id + '" name="file" data-urlhint="' + v.id + '" maxlength="500" placeholder="https://cdn.example.com/video.mp4" value="' + esc(v.file || '') + '">' +
+            '<div id="urlhint-' + v.id + '">' + renderUrlHint(v.file) + '</div>' +
+            '<button class="btn small primary" type="submit">' + (v.stage === 'edited' ? 'Save file' : 'Send for auto-post / OK') + '</button>' +
+            '<p class="help">Paste a direct .mp4 link, public Google Drive share link ("Anyone with the link"), or Dropbox link. Saving triggers auto-approve or rings Meera right away.</p></form>';
         }
-        return '<article class="card"><div class="vhead"><div class="thumb" style="--h:' + hueOf(v.id) + '" aria-hidden="true">#' + v.id + '</div>' +
-          '<div><h2 class="vtitle">' + esc(v.title) + '</h2><p class="vmeta"><span class="chip">' + esc(STAGE[v.stage]) + '</span></p></div></div>' +
-          hooks + script + check + body + '</article>';
+        return '<article class="card"><div class="vhead"><div class="thumb' + (isShort(v) ? ' short' : '') + '" style="--h:' + hueOf(v.id) + '" aria-hidden="true">' + (isShort(v) ? 'S' : '#') + v.id + '</div>' +
+          '<div><h2 class="vtitle">' + esc(v.title) + '</h2><p class="chip-row vmeta"><span class="chip">' + esc(STAGE[v.stage]) + '</span> ' + formatChip(v) + ' ' + readinessChip(v) + '</p></div></div>' +
+          readinessPanel(v) + hooks + script + check + body + '</article>';
       }).join('') + '</div>';
     }
     h += hookLabCard();
@@ -666,29 +798,35 @@
   }
 
   function viewCalendar(now) {
-    var h = '<div class="page-head"><h1>Calendar</h1><p class="lede">The next seven days. At most ' + G.MAX_PER_DAY + ' posts a day, and nothing between ' +
+    var cap = maxPerDay();
+    var h = '<div class="page-head"><h1>Calendar</h1><p class="lede">The next seven days. At most ' + cap + ' posts a day (Videos + Shorts), and nothing between ' +
       G.clock(new Date(2000, 0, 1, G.QUIET_START)) + ' and ' + G.clock(new Date(2000, 0, 1, G.QUIET_END)) + '.</p></div><div class="stack">';
     for (var d = 0; d < 7; d++) {
       var day = atLocal(now, d, 0);
       var key = G.dayKey(day);
       var items = state.videos.filter(function (v) {
         if (v.status === 'stopped') return false;
-        if (v.status === 'posted') return v.postedAt && G.dayKey(new Date(v.postedAt)) === key;
+        if (v.status === 'posted') {
+          var cd = G.countDateOf ? G.countDateOf(v) : (v.publishAt || v.postedAt);
+          return cd && G.dayKey(new Date(cd)) === key;
+        }
         return v.stage === 'edited' && v.scheduledAt && G.dayKey(new Date(v.scheduledAt)) === key;
       }).sort(function (a, b) {
-        return new Date(a.postedAt || a.scheduledAt) - new Date(b.postedAt || b.scheduledAt);
+        return new Date(a.publishAt || a.postedAt || a.scheduledAt) - new Date(b.publishAt || b.postedAt || b.scheduledAt);
       });
-      var over = items.length > G.MAX_PER_DAY;
+      var over = items.length > cap;
       h += '<section class="card day"><div class="day-head"><h2>' + esc(d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : fmtDate(day)) + '</h2>' +
-        '<span class="chip ' + (over ? 'stop' : '') + '">' + (over ? 'Too many posts' : items.length + ' of ' + G.MAX_PER_DAY + ' slots') + '</span></div><ul class="slots">';
+        '<span class="chip ' + (over ? 'stop' : '') + '">' + (over ? 'Too many posts' : items.length + ' of ' + cap + ' slots') + '</span></div><ul class="slots">';
       if (!items.length) h += '<li class="none">Nothing planned</li>';
       items.forEach(function (v) {
         var posted = v.status === 'posted';
-        var when = new Date(posted ? v.postedAt : v.scheduledAt);
+        var scheduledYt = posted && v.scheduledOnYouTube && v.publishAt && new Date(v.publishAt) > now;
+        var when = new Date(v.publishAt || v.postedAt || v.scheduledAt);
         var e = posted ? null : G.evaluate(v, ctxFor(now));
-        var chip = posted ? '<span class="chip go">Posted</span>' :
-          needsYou(e) ? '<span class="chip hold">Needs your OK</span>' : '<span class="chip go">Approved</span>';
-        h += '<li><time>' + esc(G.clock(when)) + '</time><span class="t">' + esc(v.title) + '</span>' + chip + '</li>';
+        var chip = scheduledYt ? '<span class="chip go">Scheduled</span>'
+          : posted ? '<span class="chip go">Posted</span>'
+          : needsYou(e) ? '<span class="chip hold">Needs your OK</span>' : '<span class="chip go">Approved</span>';
+        h += '<li><time>' + esc(G.clock(when)) + '</time><span class="t">' + esc(v.title) + '</span>' + formatChip(v) + chip + '</li>';
       });
       h += '</ul></section>';
     }
@@ -749,14 +887,60 @@
       resHtml + '</div></section>';
   }
 
+  function targetTrackerCard(allPosted) {
+    var target = targetViews();
+    var withViews = allPosted.filter(function (v) { return typeof v.views === 'number'; });
+    var totalViews = withViews.reduce(function (sum, v) { return sum + v.views; }, 0);
+    var reached = withViews.filter(function (v) { return v.views >= target; }).length;
+    var bestViews = withViews.length ? Math.max.apply(null, withViews.map(function (v) { return v.views; })) : 0;
+    var canSync = !!(conn.youtube && conn.youtube.connected);
+    var rows = allPosted.slice().sort(function (a, b) { return (b.views || 0) - (a.views || 0); });
+    return '<section class="section"><h2>' + esc(fmtCompact(target)) + ' View Target Tracker</h2><div class="card">' +
+      '<div class="metric-row">' +
+      '<div class="metric"><b>' + esc(fmtCompact(totalViews)) + '</b><small>Total views</small></div>' +
+      '<div class="metric"><b>' + esc(fmtCompact(bestViews)) + '</b><small>Best upload</small></div>' +
+      '<div class="metric"><b>' + reached + '/' + allPosted.length + '</b><small>Hit ' + esc(fmtCompact(target)) + '</small></div></div>' +
+      '<div class="actions" style="margin-top:12px">' +
+      (canSync
+        ? '<button class="btn small primary' + (busy.stats ? ' working' : '') + '" type="button" data-sync-stats="1"' + (busy.stats ? ' disabled aria-busy="true"' : '') + '>' + (busy.stats ? 'Syncing YouTube stats' : 'Sync YouTube stats') + '</button>'
+        : '<p class="help">Connect YouTube in the Approve tab to pull live views, likes, comments, and velocity automatically.</p>') +
+      '</div>' +
+      (rows.length ? '<ul class="hooks" style="margin-top:12px">' + rows.map(function (v) {
+        var vw = typeof v.views === 'number' ? v.views : null;
+        var pct = vw !== null ? Math.min(100, Math.round((vw / target) * 1000) / 10) : 0;
+        var ytHref = v.youtubeUrl && /^https:\/\//.test(v.youtubeUrl) ? v.youtubeUrl : '';
+        var statusTxt = v.scheduledOnYouTube && v.publishAt && new Date(v.publishAt) > new Date()
+          ? 'Scheduled ' + whenText(v.publishAt, new Date())
+          : (v.privacy || 'posted');
+        var formula = v.hookFormula || (YT ? YT.classifyHook(v.title || '').formula : '');
+        return '<li class="hook-item"><div class="hook-top">' +
+          '<span class="hook-text">' + (ytHref ? '<a href="' + esc(ytHref) + '" target="_blank" rel="noopener noreferrer">' + esc(v.title) + '</a>' : esc(v.title)) + '</span>' +
+          formatChip(v) + '</div>' +
+          '<div class="bar" style="margin:6px 0" aria-hidden="true"><i style="width:' + Math.max(pct, vw ? 1 : 0) + '%"></i></div>' +
+          '<div class="hook-meta">' +
+          (vw !== null
+            ? '<span><b>' + vw.toLocaleString('en-IN') + '</b> / ' + target.toLocaleString('en-IN') + ' (' + pct + '%)</span>' +
+              (v.viewsPerHour ? '<span>· ' + esc(fmtCompact(v.viewsPerHour)) + '/hr</span>' : '') +
+              (typeof v.likes === 'number' ? '<span>· ' + esc(fmtCompact(v.likes)) + ' likes</span>' : '')
+            : '<span>Waiting for first stats sync</span>') +
+          '<span>· ' + esc(statusTxt) + '</span>' +
+          (formula && formula !== 'Unclassified' ? '<span>· ' + esc(formula) + '</span>' : '') +
+          '</div></li>';
+      }).join('') + '</ul>' : '<p class="help" style="margin-top:10px">No uploads posted to YouTube yet. Queue a Short or Video to start tracking toward ' + target.toLocaleString('en-IN') + ' views.</p>') +
+      '</div></section>';
+  }
+
   function viewReport() {
-    var posted = state.videos.filter(function (v) { return v.status === 'posted' && typeof v.views === 'number'; });
-    var h = '<div class="page-head"><h1>Report</h1><p class="lede">Views at the same age for every posted video, retention diagnostics, and niche outlier analysis.</p></div>';
+    var allPosted = state.videos.filter(function (v) { return v.status === 'posted'; });
+    var posted = allPosted.filter(function (v) { return typeof v.views === 'number'; });
+    var h = '<div class="page-head"><h1>Report</h1><p class="lede">Live progress toward ' + targetViews().toLocaleString('en-IN') + ' views per upload, winning patterns, retention diagnostics, and niche outliers.</p></div>';
+    h += targetTrackerCard(allPosted);
     if (posted.length < 3) {
-      h += '<div class="empty"><b>Not enough posted videos yet</b>After three posted videos this section compares each one with your average.</div>';
+      h += '<div class="empty" style="margin-top:14px"><b>Pattern comparison needs 3 synced uploads</b>Once three posted videos or Shorts have synced views, Reelworks compares each format, hook formula, and upload hour against your average.</div>';
     } else {
       var avg = posted.reduce(function (s, v) { return s + v.views; }, 0) / posted.length;
-      var rows = posted.map(function (v) { return { v: v, r: v.views / avg }; });
+      var safeAvg = avg > 0 ? avg : 1;
+      var rows = posted.map(function (v) { return { v: v, r: v.views / safeAvg }; });
       var top = Math.max(2, Math.ceil(Math.max.apply(null, rows.map(function (x) { return x.r; })) * 2) / 2);
       h += '<div class="card"><div class="rows" role="list">' + rows.map(function (x) {
         var strong = x.r >= 1.5;
@@ -768,22 +952,33 @@
         '<span><i style="background:var(--ink)"></i>Below</span><span><i style="background:var(--ink-2);width:2px"></i>Your average, ' +
         Math.round(avg).toLocaleString('en-IN') + ' views</span></div></div>';
 
-      var groups = {};
-      rows.forEach(function (x) { (groups[x.v.kind] = groups[x.v.kind] || []).push(x.r); });
-      var best = null;
-      Object.keys(groups).forEach(function (k) {
-        var arr = groups[k];
-        if (arr.length < 3) return;
-        var m = arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
-        if (!best || m > best.m) best = { k: k, m: m, n: arr.length };
+      var byFmt = {};
+      var byForm = {};
+      rows.forEach(function (x) {
+        var fk = isShort(x.v) ? 'Shorts' : 'Videos';
+        (byFmt[fk] = byFmt[fk] || []).push(x.r);
+        var fm = x.v.hookFormula || (YT ? YT.classifyHook(x.v.title || '').formula : 'Unclassified');
+        if (fm && fm !== 'Unclassified') (byForm[fm] = byForm[fm] || []).push(x.r);
       });
+      var notes = [];
+      Object.keys(byFmt).forEach(function (fk) {
+        if (byFmt[fk].length >= 2) {
+          var m = byFmt[fk].reduce(function (a, b) { return a + b; }, 0) / byFmt[fk].length;
+          notes.push(fk + ' average ' + m.toFixed(1) + 'x across ' + byFmt[fk].length + ' uploads.');
+        }
+      });
+      var bestForm = null;
+      Object.keys(byForm).forEach(function (fm) {
+        if (byForm[fm].length < 2) return;
+        var m = byForm[fm].reduce(function (a, b) { return a + b; }, 0) / byForm[fm].length;
+        if (!bestForm || m > bestForm.m) bestForm = { fm: fm, m: m, n: byForm[fm].length };
+      });
+      if (bestForm) notes.push('Top hook formula: "' + bestForm.fm + '" (' + bestForm.m.toFixed(1) + 'x across ' + bestForm.n + ').');
+
       h += '<section class="section"><h2>This week\u2019s lesson</h2><div class="card">';
-      if (best && best.m >= 1.5) {
-        h += '<p class="lesson">' + esc(best.k.charAt(0).toUpperCase() + best.k.slice(1)) + ' videos average ' + best.m.toFixed(1) + 'x your usual views across ' + best.n + ' videos. Make more of them next week.</p>' +
-          '<p class="help" style="margin-top:8px">A lesson needs at least 3 videos of the same kind. This one goes to the top of the next script prompt.</p>';
-      } else {
-        h += '<p class="lesson">No lesson yet.</p><p class="help" style="margin-top:8px">A lesson needs 3 videos of one kind that beat your average by 1.5x or more.</p>';
-      }
+      h += notes.length
+        ? '<p class="lesson">' + esc(notes.join(' ')) + '</p><p class="help" style="margin-top:8px">These live performance lessons are injected into the next script prompt automatically.</p>'
+        : '<p class="lesson">Keep syncing after more uploads.</p><p class="help" style="margin-top:8px">Lessons unlock once 2+ uploads share a format or hook formula.</p>';
       h += '</div></section>';
     }
     h += retentionCard();
@@ -1104,7 +1299,7 @@
   /* ---------- events ---------- */
 
   document.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-call],[data-yt],[data-reload],[data-check-update],[data-autopilot],[data-cron],[data-ring-enable],[data-ring-disable],[data-ring-test],[data-copy-text],[data-voice-call],[data-call-answer],[data-call-decline],[data-call-decide],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
+    var el = ev.target.closest('[data-tab],[data-cmd],[data-stop],[data-take],[data-agent],[data-title],[data-signout],[data-post],[data-schedule],[data-promote-short],[data-sync-stats],[data-call],[data-yt],[data-reload],[data-check-update],[data-autopilot],[data-cron],[data-ring-enable],[data-ring-disable],[data-ring-test],[data-copy-text],[data-voice-call],[data-call-answer],[data-call-decline],[data-call-decide],[data-preview],[data-run-hooklab],[data-run-studio],[data-run-retention],[data-run-swipe],[data-copy],[data-apply-chapters],#pause');
     if (el && el.hasAttribute('data-reload')) { applyLiveUpdate(); return; }
     if (el && el.hasAttribute('data-check-update')) { checkUpdate(true); return; }
     if (!el || !state) return;
@@ -1211,6 +1406,12 @@
       return;
     }
     if (el.hasAttribute('data-post')) { var pid = Number(el.getAttribute('data-post')); door('/api/youtube', { action: 'post', id: pid }, 'post' + pid); return; }
+    if (el.hasAttribute('data-schedule')) { var scid = Number(el.getAttribute('data-schedule')); door('/api/youtube', { action: 'schedule', id: scid }, 'sched' + scid); return; }
+    if (el.hasAttribute('data-sync-stats')) { door('/api/youtube', { action: 'stats' }, 'stats'); return; }
+    if (el.hasAttribute('data-promote-short')) {
+      act({ type: 'promote_short', id: Number(el.getAttribute('data-promote-short')), index: Number(el.getAttribute('data-index')) });
+      return;
+    }
     if (el.hasAttribute('data-call')) { var cid = Number(el.getAttribute('data-call')); door('/api/call', { id: cid }, 'call' + cid); return; }
     if (el.hasAttribute('data-yt')) {
       if (el.getAttribute('data-yt') === 'disconnect') { door('/api/youtube', { action: 'disconnect' }, 'ytdisc'); return; }
@@ -1226,7 +1427,11 @@
       setTimeout(function () { if (pendingStop === id) { pendingStop = null; render(); } }, 5000);
       return;
     }
-    if (el.hasAttribute('data-take')) { act({ type: 'take', topicId: el.getAttribute('data-take') }); return; }
+    if (el.hasAttribute('data-take')) {
+      var fmt = el.getAttribute('data-format') === 'short' ? 'short' : 'video';
+      act({ type: 'take', topicId: el.getAttribute('data-take'), format: fmt });
+      return;
+    }
     if (el.hasAttribute('data-title')) {
       act({ type: 'title', id: Number(el.getAttribute('data-title')), index: Number(el.getAttribute('data-index')) });
       return;
@@ -1276,6 +1481,39 @@
       return;
     }
     if (f.id === 'nicheform') { act({ type: 'settings', niche: f.elements.niche.value }); return; }
+    if (f.id === 'postsettingsform') {
+      act({
+        type: 'posting_settings',
+        maxPerDay: Number(f.elements.maxPerDay.value),
+        targetViews: Number(f.elements.targetViews.value),
+        scheduleMode: f.elements.scheduleMode.value,
+        minReadiness: Number(f.elements.minReadiness.value),
+        autoApprove: !!f.elements.autoApprove.checked
+      });
+      return;
+    }
+    if (f.id === 'createform') {
+      var rawAt = f.elements.scheduledAt ? f.elements.scheduledAt.value : '';
+      var isoAt = rawAt ? (function () { var d = new Date(rawAt); return isNaN(d.getTime()) ? undefined : d.toISOString(); })() : undefined;
+      act({
+        type: 'create_video',
+        format: f.elements.format.value,
+        title: f.elements.title.value,
+        thumbText: f.elements.thumbText.value,
+        thumbnailUrl: f.elements.thumbnailUrl ? f.elements.thumbnailUrl.value : '',
+        caption: f.elements.caption.value,
+        script: f.elements.script.value,
+        tags: f.elements.tags.value,
+        file: f.elements.file.value,
+        scheduledAt: isoAt
+      }).then(function (r) {
+        if (r && r.status === 200 && r.body && r.body.ok) {
+          openKeys.newvid = false;
+          render();
+        }
+      });
+      return;
+    }
     if (f.id === 'voiceform') {
       act({
         type: 'voice',
@@ -1294,6 +1532,23 @@
       act({ type: 'caption', id: Number(f.getAttribute('data-capform')), caption: f.elements.caption.value });
       return;
     }
+    if (f.hasAttribute('data-reschedform')) {
+      var rsid = Number(f.getAttribute('data-reschedform'));
+      var rRaw = f.elements.scheduledAt ? f.elements.scheduledAt.value : '';
+      var rDate = rRaw ? new Date(rRaw) : null;
+      if (!rDate || isNaN(rDate.getTime())) {
+        notice = { text: 'Pick a valid date and time.', bad: true };
+        render();
+        return;
+      }
+      act({ type: 'reschedule', id: rsid, scheduledAt: rDate.toISOString() }).then(function (r) {
+        if (r && r.status === 200 && r.body && r.body.ok) {
+          openKeys['rs' + rsid] = false;
+          render();
+        }
+      });
+      return;
+    }
     if (f.hasAttribute('data-seoform')) {
       var sid = Number(f.getAttribute('data-seoform'));
       var tin = document.getElementById('thumbin-' + sid);
@@ -1302,6 +1557,7 @@
         id: sid,
         description: f.elements.description.value,
         tags: f.elements.tags.value,
+        thumbnailUrl: f.elements.thumbnailUrl ? f.elements.thumbnailUrl.value : undefined,
         thumbText: tin ? tin.value : undefined
       });
       return;
@@ -1319,6 +1575,10 @@
       var v = findVideo(vid);
       var box = document.getElementById('titlelint-' + vid);
       if (v && box) box.innerHTML = renderTitleLint(v.title, t.value);
+    }
+    if (t && t.hasAttribute && t.hasAttribute('data-urlhint')) {
+      var ubox = document.getElementById('urlhint-' + t.getAttribute('data-urlhint'));
+      if (ubox) ubox.innerHTML = renderUrlHint(t.value);
     }
   });
 

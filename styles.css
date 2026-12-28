@@ -491,4 +491,22 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- shorts, scheduling & 1M target tracker ---------- */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip.short { background: rgba(207, 58, 47, .12); color: var(--stop); }
+.thumb.short { aspect-ratio: 9 / 12; width: 62px; }
+.edit select {
+  width: 100%; min-height: 44px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font: inherit;
+}
+.edit .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.edit .row > div { display: grid; gap: 4px; align-content: start; }
+.check-row {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 10px 12px; border-radius: 10px; background: var(--soft);
+  font-size: 13.5px; line-height: 1.4; cursor: pointer;
+}
+.check-row input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.slots li { gap: 8px; }
+.hook-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
