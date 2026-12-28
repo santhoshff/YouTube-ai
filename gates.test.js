@@ -203,6 +203,14 @@ test('evaluate does not change the video', function () {
   G.evaluate(v, ctx(at(19, 5), { videos: [v] }));
   assert.strictEqual(JSON.stringify(v), before);
 });
+test('custom maxPerDay between 1 and 6 overrides default; invalid falls back to 2', function () {
+  var p1 = video({ id: 1, status: 'posted', postedAt: at(9, 0).toISOString() });
+  var p2 = video({ id: 2, status: 'posted', postedAt: at(12, 0).toISOString() });
+  var v = G.approve(video({ id: 3 }), at(10, 0));
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [p1, p2, v], maxPerDay: 3 })).ready, true);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [p1, p2, v], maxPerDay: 2 })).ready, false);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [p1, p2, v], maxPerDay: 99 })).ready, false);
+});
 
 console.log('Commands');
 test('parseCommand reads the four commands and wait', function () {

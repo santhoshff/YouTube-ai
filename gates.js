@@ -131,10 +131,12 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
+    var limit = (typeof ctx.maxPerDay === 'number' && Math.floor(ctx.maxPerDay) === ctx.maxPerDay && ctx.maxPerDay >= 1 && ctx.maxPerDay <= 6)
+      ? ctx.maxPerDay : MAX_PER_DAY;
     var used = postedToday(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);

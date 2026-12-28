@@ -202,6 +202,7 @@ const research = {
     '"urls" lists every given source that supports the topic. Skip topics the channel already covered.',
   prompt(input) {
     return 'Channel niche: ' + input.niche + '\n' +
+      (input.lesson ? 'Channel performance insight: ' + input.lesson + '\n' : '') +
       'Already covered: ' + JSON.stringify(input.covered || []) + '\n' +
       'Sources you may use (copy urls exactly):\n' + JSON.stringify(input.sources, null, 1);
   },
@@ -255,6 +256,7 @@ const script = {
     '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
+      (input.format === 'short' ? 'Target format: YouTube Short (9:16 vertical, fast visual beat every 2-3 seconds, end with a tight loopable takeaway).\n' : 'Target format: YouTube Video (strong curiosity hook, clear payoff, high watch-time pacing).\n') +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
@@ -301,6 +303,8 @@ const title = {
     '"thumbnail" is one sentence under 200 characters describing the visual, expression, and contrast. "description" is 2 or 3 sentences.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
+      (input.format === 'short' ? 'Format: YouTube Short (keep title under 50 chars so mobile feed shows the full hook).\n' : '') +
+      (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       formatVoice(input.voice) +
       'Script:\n' + input.script;
   },

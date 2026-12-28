@@ -107,5 +107,61 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+test('normalizeMediaUrl converts Dropbox/GitHub and flags Drive/social/local URLs', () => {
+  const dbx = T.normalizeMediaUrl('https://www.dropbox.com/s/abc/clip.mp4?dl=0');
+  assert.strictEqual(dbx.direct, true);
+  assert.strictEqual(dbx.changed, true);
+  assert.ok(dbx.url.includes('dl=1'));
+
+  const gh = T.normalizeMediaUrl('https://github.com/user/repo/blob/main/short.mp4');
+  assert.strictEqual(gh.direct, true);
+  assert.strictEqual(gh.url, 'https://raw.githubusercontent.com/user/repo/main/short.mp4');
+
+  const drv = T.normalizeMediaUrl('https://drive.google.com/file/d/123/view');
+  assert.strictEqual(drv.direct, false);
+  assert.ok(/Drive/i.test(drv.warning));
+
+  assert.strictEqual(T.normalizeMediaUrl('https://youtu.be/abc').direct, false);
+  assert.strictEqual(T.normalizeMediaUrl('http://cdn.example.com/a.mp4').direct, false);
+  assert.strictEqual(T.normalizeMediaUrl('https://127.0.0.1/a.mp4').direct, false);
+});
+
+test('scoreViralReadiness scores complete Short higher than incomplete draft', () => {
+  const strong = T.scoreViralReadiness({
+    format: 'short',
+    title: '3 AI tools saved me 5 hours',
+    thumbText: 'ZERO EDITING',
+    hooks: ['Stop losing 5 hours editing every week with these 3 tools.'],
+    script: 'Most creators waste five hours editing each clip. [ON SCREEN: Timer] Try these three free tools today so you finish in ten minutes instead of five hours. Start with auto captions, then cut dead air, then export vertical 9:16 for Shorts.',
+    description: '3 free AI tools that cut video editing time. #Shorts',
+    tags: ['ai tools', 'youtube shorts', 'editing'],
+    file: 'https://cdn.example.com/short.mp4'
+  });
+  const weak = T.scoreViralReadiness({ format: 'video', title: 'My amazing video', file: 'https://drive.google.com/file/d/x/view' });
+  assert.ok(strong.score >= 78, 'expected >=78, got ' + strong.score);
+  assert.strictEqual(strong.band, 'STRONG');
+  assert.ok(weak.score < 50);
+  assert.ok(weak.topFix.length > 0);
+});
+
+test('summarizeGrowth tracks 1M target milestones and Shorts vs Videos winner', () => {
+  const g = T.summarizeGrowth([
+    { status: 'posted', format: 'short', title: 'S1', views: 12000 },
+    { status: 'posted', format: 'short', title: 'S2', views: 120000 },
+    { status: 'posted', format: 'video', title: 'V1', views: 2000 },
+    { status: 'posted', format: 'video', title: 'V2', views: 4000 },
+    { status: 'awaiting', format: 'short', title: 'Draft', views: 9999999 }
+  ], 1000000);
+  assert.strictEqual(g.postedCount, 4);
+  assert.strictEqual(g.totalViews, 138000);
+  assert.strictEqual(g.bestViews, 120000);
+  assert.strictEqual(g.bestPct, 12);
+  assert.strictEqual(g.milestones.k1, 4);
+  assert.strictEqual(g.milestones.k10, 2);
+  assert.strictEqual(g.milestones.k100, 1);
+  assert.strictEqual(g.milestones.target, 0);
+  assert.strictEqual(g.bestFormat, 'short');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
