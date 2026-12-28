@@ -404,15 +404,22 @@ const shorts = {
 
 /* ---------- insights (SEO agent's numbers, no model needed) ---------- */
 
-/* videos: [{id, kind, views, postedAt}] with views counted at the same age.
+/* videos: [{id, kind, format, title, hookFormula, views, postedAt}] with views counted at the same age.
    Returns each video as a multiple of the channel average, and a lesson only when
-   3 or more videos of one kind average 1.5x or more. Best hour needs the last 10 videos. */
-function computeInsights(videos) {
+   3 or more videos of one kind average 1.5x or more. Best hour needs the last 10 videos.
+   Also summarizes format (short vs video), hook formula, and progress toward targetViews. */
+function computeInsights(videos, opts) {
+  const targetViews = Number.isFinite(Number(opts && opts.targetViews)) && Number(opts.targetViews) > 0
+    ? Number(opts.targetViews) : 1000000;
   const list = (videos || []).filter(v => Number.isFinite(v.views) && v.views >= 0);
-  if (list.length < 3) return { ready: false, reason: 'Needs at least 3 posted videos.' };
+  if (list.length < 3) return { ready: false, reason: 'Needs at least 3 posted videos.', targetViews };
   const avg = list.reduce((s, v) => s + v.views, 0) / list.length;
-  if (avg === 0) return { ready: false, reason: 'No views yet.' };
-  const rows = list.map(v => Object.assign({}, v, { times: v.views / avg }));
+  if (avg === 0) return { ready: false, reason: 'No views yet.', targetViews };
+  const rows = list.map(v => {
+    const format = (v.format === 'short' || v.kind === 'short') ? 'short' : 'video';
+    const formula = v.hookFormula || ytTools.classifyHook(v.title || '').formula;
+    return Object.assign({}, v, { times: v.views / avg, format, formula });
+  });
 
   const byKind = {};
   rows.forEach(r => { (byKind[r.kind] = byKind[r.kind] || []).push(r.times); });
@@ -425,6 +432,41 @@ function computeInsights(videos) {
   });
   const lesson = best && best.mean >= 1.5 ? best : null;
 
+  const byFormat = {};
+  rows.forEach(r => {
+    const b = byFormat[r.format] = byFormat[r.format] || { count: 0, totalViews: 0, timesSum: 0 };
+    b.count++;
+    b.totalViews += r.views;
+    b.timesSum += r.times;
+  });
+  let bestFormat = null;
+  Object.keys(byFormat).forEach(fmt => {
+    const b = byFormat[fmt];
+    b.avgViews = Math.round(b.totalViews / b.count);
+    b.mean = b.timesSum / b.count;
+    if (b.count >= 2 && (!bestFormat || b.mean > bestFormat.mean)) {
+      bestFormat = { format: fmt, mean: b.mean, avgViews: b.avgViews, count: b.count };
+    }
+  });
+
+  const byFormula = {};
+  rows.forEach(r => {
+    if (!r.formula || r.formula === 'Unclassified') return;
+    const b = byFormula[r.formula] = byFormula[r.formula] || { count: 0, totalViews: 0, timesSum: 0 };
+    b.count++;
+    b.totalViews += r.views;
+    b.timesSum += r.times;
+  });
+  let bestFormula = null;
+  Object.keys(byFormula).forEach(fm => {
+    const b = byFormula[fm];
+    b.avgViews = Math.round(b.totalViews / b.count);
+    b.mean = b.timesSum / b.count;
+    if (b.count >= 2 && (!bestFormula || b.mean > bestFormula.mean)) {
+      bestFormula = { formula: fm, mean: b.mean, avgViews: b.avgViews, count: b.count };
+    }
+  });
+
   const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
   let bestHour = null;
   if (recent.length >= 10) {
@@ -436,7 +478,21 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+
+  const maxViews = Math.max.apply(null, rows.map(r => r.views));
+  const reachedCount = rows.filter(r => r.views >= targetViews).length;
+  const topProgress = Math.min(100, Math.round((maxViews / targetViews) * 1000) / 10);
+  const parts = [];
+  if (lesson) parts.push(lesson.kind + ' videos average ' + lesson.mean.toFixed(1) + 'x views');
+  if (bestFormat) parts.push((bestFormat.format === 'short' ? 'Shorts' : 'Videos') + ' average ' + bestFormat.avgViews + ' views (' + bestFormat.mean.toFixed(1) + 'x)');
+  if (bestFormula) parts.push('Hook formula "' + bestFormula.formula + '" averages ' + bestFormula.mean.toFixed(1) + 'x');
+  if (bestHour) parts.push('Best upload hour: ' + bestHour.hour + ':00');
+  const summary = parts.length ? parts.join('. ') + '.' : '';
+
+  return {
+    ready: true, average: avg, rows, lesson, bestHour,
+    targetViews, reachedCount, topProgress, byFormat, bestFormat, byFormula, bestFormula, summary
+  };
 }
 
 /* ---------- the whole thing, one call each ---------- */

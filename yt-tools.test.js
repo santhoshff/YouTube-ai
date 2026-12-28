@@ -107,5 +107,39 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('Shorts helpers & 1M Readiness Scorer');
+test('ensureShortsTag appends #Shorts once and respects max length', () => {
+  assert.strictEqual(T.hasShortsTag('Quick tip #shorts'), true);
+  assert.strictEqual(T.ensureShortsTag('Quick tip'), 'Quick tip\n\n#Shorts');
+  assert.strictEqual(T.ensureShortsTag('Quick tip #Shorts'), 'Quick tip #Shorts');
+  assert.ok(T.ensureShortsTag('x'.repeat(20), 15).length <= 15);
+});
+test('scoreReadiness ranks complete clean Short above draft with [CHECK] and missing link', () => {
+  const ready = T.scoreReadiness({
+    format: 'short',
+    title: '97% quit before video 30 — fix this',
+    thumbText: 'ZERO COST',
+    hooks: ['97% of channels quit before video 30 unless you fix this'],
+    script: 'If you keep skipping your first three seconds, viewers swipe away immediately. Start with the result on screen and cut every pause over half a second.',
+    description: '97% quit before video 30. Fix your opening hook in 30 seconds. #Shorts',
+    tags: ['youtube shorts', 'retention', 'creator tips'],
+    needsCheck: false,
+    file: 'https://cdn.example.com/short1.mp4'
+  });
+  const weak = T.scoreReadiness({
+    format: 'video',
+    title: 'Amazing video',
+    script: 'Stats say 99% [CHECK]',
+    needsCheck: true,
+    file: 'local.mp4'
+  });
+  assert.strictEqual(ready.band, 'READY');
+  assert.ok(ready.score >= 75);
+  assert.ok(ready.score > weak.score);
+  assert.strictEqual(weak.band, 'DRAFT');
+  assert.ok(weak.blockers.some(b => b.id === 'facts'));
+  assert.ok(weak.blockers.some(b => b.id === 'media'));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

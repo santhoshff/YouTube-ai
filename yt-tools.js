@@ -716,6 +716,144 @@
     };
   }
 
+  /* ---------- 7. Shorts Helper & 1M-Target Readiness Scorer ---------- */
+
+  function isShortFormat(v) {
+    return !!(v && (v.format === 'short' || v.kind === 'short'));
+  }
+
+  function hasShortsTag(text) {
+    return /#shorts\b/i.test(String(text || ''));
+  }
+
+  function ensureShortsTag(text, maxLen) {
+    var base = String(text || '').trim();
+    if (hasShortsTag(base)) return maxLen ? base.slice(0, maxLen) : base;
+    var suffix = base ? '\n\n#Shorts' : '#Shorts';
+    if (maxLen && base.length + suffix.length > maxLen) {
+      base = base.slice(0, Math.max(0, maxLen - suffix.length)).trim();
+    }
+    return base + suffix;
+  }
+
+  function isHttpsLink(url) {
+    return /^https:\/\/[^\s/]+\.[^\s]+/i.test(String(url || '').trim());
+  }
+
+  function scoreReadiness(video) {
+    var v = video || {};
+    var format = isShortFormat(v) ? 'short' : 'video';
+    var checks = [];
+
+    // 1. Hook strength (0-25)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length) {
+      bestHook = v.hookScores[0];
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (v.title) {
+      bestHook = scoreHook(v.title);
+    }
+    var hookPts = bestHook ? Math.round(clamp(bestHook.verdict, 0, 100) * 0.25) : 0;
+    var hookPass = !!(bestHook && bestHook.verdict >= 60);
+    checks.push({
+      id: 'hook',
+      label: 'Hook strength',
+      pass: hookPass,
+      score: hookPts,
+      max: 25,
+      detail: bestHook ? (bestHook.band + ' ' + bestHook.verdict + '/100 (' + bestHook.formula + ')') : 'Add a hook or title'
+    });
+
+    // 2. Title + thumbnail pairing (0-25)
+    var tc = v.title ? checkTitle(v.title, v.thumbText || '') : null;
+    var packPts = tc ? Math.round(clamp(tc.score, 0, 100) * 0.25) : 0;
+    var packPass = !!(tc && tc.score >= 65);
+    checks.push({
+      id: 'packaging',
+      label: 'Title + thumbnail',
+      pass: packPass,
+      score: packPts,
+      max: 25,
+      detail: tc ? (tc.score + '/100' + (tc.issues.length ? ' · ' + tc.issues[0].message : ' · clean pairing')) : 'Add a title'
+    });
+
+    // 3. SEO metadata (0-20)
+    var desc = String(v.description || v.caption || '').trim();
+    var minDesc = format === 'short' ? 40 : 80;
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var seoPts = 0;
+    if (desc.length >= minDesc) seoPts += 8;
+    else if (desc.length > 0) seoPts += 3;
+    if (tags.length >= 3 && tags.length <= 15) seoPts += 8;
+    else if (tags.length > 0) seoPts += 3;
+    if (Array.isArray(v.queryChecks) && v.queryChecks.some(function (q) { return q && q.matched; })) seoPts += 4;
+    else if (format === 'short' && hasShortsTag((v.title || '') + ' ' + desc)) seoPts += 4;
+    var seoPass = seoPts >= 14;
+    checks.push({
+      id: 'seo',
+      label: 'SEO & tags',
+      pass: seoPass,
+      score: seoPts,
+      max: 20,
+      detail: desc.length + ' char desc · ' + tags.length + ' tag' + (tags.length === 1 ? '' : 's')
+    });
+
+    // 4. Format fit (0-10)
+    var scriptWords = String(v.script || '').trim().split(/\s+/).filter(Boolean).length;
+    var fmtPts = 0;
+    var fmtDetail = '';
+    if (format === 'short') {
+      var hasTag = hasShortsTag((v.title || '') + ' ' + (v.caption || '') + ' ' + (v.description || ''));
+      if (hasTag) fmtPts += 5;
+      if (scriptWords >= 15 && scriptWords <= 90) fmtPts += 5;
+      else if (scriptWords === 0 && String(v.caption || '').trim().length > 0) fmtPts += 4;
+      fmtDetail = (hasTag ? '#Shorts set' : 'Will add #Shorts on upload') + (scriptWords ? (' · ' + scriptWords + 'w script') : '');
+    } else {
+      if (scriptWords >= 90) fmtPts += 5;
+      else if (desc.length >= 120) fmtPts += 4;
+      if ((Array.isArray(v.shorts) && v.shorts.length > 0) || /\b0:00\b/.test(desc)) fmtPts += 5;
+      fmtDetail = (scriptWords ? scriptWords + 'w script' : desc.length + ' char desc') +
+        (Array.isArray(v.shorts) && v.shorts.length ? ' · ' + v.shorts.length + ' Short(s) ready' : '') +
+        (/\b0:00\b/.test(desc) ? ' · chapters' : '');
+    }
+    checks.push({
+      id: 'format',
+      label: format === 'short' ? 'Short fit' : 'Video depth',
+      pass: fmtPts >= 5,
+      score: fmtPts,
+      max: 10,
+      detail: fmtDetail
+    });
+
+    // 5. Fact check clean (0-10)
+    var hasFlag = !!v.needsCheck || /\[CHECK\]/.test(String(v.script || ''));
+    checks.push({
+      id: 'facts',
+      label: 'Facts checked',
+      pass: !hasFlag,
+      score: hasFlag ? 0 : 10,
+      max: 10,
+      detail: hasFlag ? 'Has [CHECK] numbers to verify' : 'No unverified [CHECK] flags'
+    });
+
+    // 6. Media URL ready (0-10)
+    var mediaOk = isHttpsLink(v.file);
+    checks.push({
+      id: 'media',
+      label: 'Video link',
+      pass: mediaOk,
+      score: mediaOk ? 10 : 0,
+      max: 10,
+      detail: mediaOk ? 'Direct https link attached' : (v.file ? 'Needs https:// download link' : 'No video file attached yet')
+    });
+
+    var score = checks.reduce(function (sum, c) { return sum + c.score; }, 0);
+    var band = score >= 75 ? 'READY' : score >= 55 ? 'CLOSE' : 'DRAFT';
+    var blockers = checks.filter(function (c) { return !c.pass; });
+    return { score: score, band: band, format: format, checks: checks, blockers: blockers };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -726,6 +864,10 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    isShortFormat: isShortFormat,
+    hasShortsTag: hasShortsTag,
+    ensureShortsTag: ensureShortsTag,
+    scoreReadiness: scoreReadiness
   };
 });

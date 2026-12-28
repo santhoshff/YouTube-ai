@@ -332,6 +332,19 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('computeInsights summarizes format, hook formula, and target progress', async () => {
+    const ins = A.computeInsights([
+      { id: 1, kind: 'short', format: 'short', title: '97% fail at this', views: 500000, hookFormula: 'The Statistic' },
+      { id: 2, kind: 'short', format: 'short', title: '80% miss this setting', views: 1000000, hookFormula: 'The Statistic' },
+      { id: 3, kind: 'video', format: 'video', title: 'Weekly update', views: 100000 }
+    ], { targetViews: 1000000 });
+    assert.strictEqual(ins.ready, true);
+    assert.strictEqual(ins.reachedCount, 1);
+    assert.strictEqual(ins.topProgress, 100);
+    assert.strictEqual(ins.bestFormat.format, 'short');
+    assert.strictEqual(ins.bestFormula.formula, 'The Statistic');
+    assert.ok(/Shorts/.test(ins.summary) && /The Statistic/.test(ins.summary));
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

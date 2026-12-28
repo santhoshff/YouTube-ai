@@ -12,14 +12,17 @@ Everything below is off until you do it. Nothing posts without all five gates, y
 
 Good to know
 - Uploads are **private** unless `YOUTUBE_PRIVACY` is `unlisted` or `public`. Google also keeps uploads from unaudited projects private. Make a video public in YouTube Studio, or get the project audited.
+- When `YOUTUBE_PRIVACY=public` and **Scheduling mode** is set to `YouTube publishAt`, approved Videos and Shorts are uploaded right away as scheduled private videos that YouTube flips to public at their exact planned slot — even if `/api/cron` only runs once per day.
+- Vertical Shorts automatically receive `#Shorts` in their description (if not already present) and the `shorts` tag on upload.
+- Supported video links: direct `https://...mp4` downloads, public Google Drive share links ("Anyone with the link"), and Dropbox share links (streamed through the server; limit is 256 MB and 60 seconds).
 - A test-mode Google sign-in expires after 7 days. Publish the consent screen to "In production" to avoid reconnecting weekly.
-- The video must be a direct https download link (the file is streamed through the server; the limit is 256 MB and 60 seconds).
+- **Live 1M View Target Tracker**: uses the existing `youtube.readonly` scope (no reconnect needed) to sync views, likes, comments, and views/hour from YouTube Data API v3 on **Report → Sync YouTube stats** and automatically inside Autopilot every 30 minutes.
 
 ## 2. Free Manager Ring + In-App Voice Call ($0 forever, recommended)
 Needs no Twilio, ElevenLabs, or paid API keys:
 1. Open the Reelworks app → **Approve** tab → **Connections** → **Free Manager Ring (ntfy.sh)** → tap **Turn on Free Ring**.
 2. Install the free open-source **ntfy** app on your Android phone and subscribe to the topic shown in Connections (tap **Test ring** to verify).
-3. Whenever a video is attached (or Autopilot finishes one), ntfy rings your phone loudly; tapping **Answer Call** opens Meera's voice call inside Reelworks, speaks the details aloud, listens for "Yes / Wait / No" (or button tap), and auto-posts after your OK.
+3. Whenever a video or Short is attached (or Autopilot finishes one), ntfy rings your phone loudly; tapping **Answer Call** opens Meera's voice call inside Reelworks, speaks the details aloud, listens for "Yes / Wait / No" (or button tap), and auto-posts or schedules after your OK.
 
 ## 3. Paid SIM Phone calls (optional, ElevenLabs + Twilio)
 Needs: an ElevenLabs agent, a phone number attached to it, and your own number.
@@ -29,10 +32,11 @@ Needs: an ElevenLabs agent, a phone number attached to it, and your own number.
 4. Server variables: `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID`, `ELEVENLABS_PHONE_ID`, `MY_PHONE` (like +919876543210), `ELEVENLABS_WEBHOOK_SECRET`.
 5. In the app: Autopilot automatically phones you when an edited video is ready for final approval (or you can tap **Call me about this**).
 
-What a call can do: give your OK (which automatically posts the video to YouTube when all five gates pass in Autopilot mode), or ask for a call-back. A "no" leaves the video unapproved.
+What a call can do: give your OK (which automatically posts or schedules the video to YouTube when all gates pass in Autopilot mode), or ask for a call-back. A "no" leaves the video unapproved.
 
-## 4. Continuous Autopilot (optional, 5 minutes)
+## 4. Continuous Autopilot & Optional Auto-Approve (5 minutes)
 Vercel Hobby runs `/api/cron` once per day automatically (`0 3 * * *` UTC). For continuous hands-free runs every 10–15 minutes:
 1. Set `CRON_SECRET` to a random password in Vercel Environment Variables.
 2. Add a free scheduler (like cron-job.org) hitting `https://reelworks-teal.vercel.app/api/cron` with header `Authorization: Bearer <your CRON_SECRET>` (or `?secret=<your CRON_SECRET>`) every 15 minutes.
-3. Autopilot will automatically research topics, draft scripts/titles/SEO, ring your phone once an edited video file is attached, and upload to YouTube right after your OK.
+3. Under **Approve → Autopilot & 1M Target → Posting & 1M target settings**, you can adjust **Max posts per day** (1–10), **View target** (default `1,000,000`), **Scheduling mode** (`publishAt` vs cron slot), and optionally toggle **Auto-approve uploads** (off by default; only auto-approves when a Short or Video clears the readiness score, has zero `[CHECK]` flags, and has a valid `https://` file link).
+4. Autopilot researches topics, drafts scripts/titles/SEO, extracts Shorts, syncs live YouTube stats back into the script prompt, auto-approves or rings your phone, and uploads/schedules Videos and Shorts to YouTube.

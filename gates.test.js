@@ -284,6 +284,16 @@ test('a null command changes nothing', function () {
   assert.strictEqual(r.ok, false);
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
+test('configurable maxPerDay allows higher daily cap while publishAt counts on target day', function () {
+  var a = video({ id: 1, status: 'posted', postedAt: at(9, 0).toISOString() });
+  var b = video({ id: 2, status: 'posted', postedAt: at(12, 0).toISOString() });
+  var tomorrow = video({ id: 3, status: 'posted', postedAt: at(13, 0).toISOString(), publishAt: at(9, 0, 1).toISOString() });
+  var v = G.approve(video({ id: 4 }), at(18, 0));
+  assert.strictEqual(G.postedToday([a, b, tomorrow], at(19, 5)), 2);
+  assert.strictEqual(G.postsOnDay([a, b, tomorrow], at(19, 5, 1)), 1);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [a, b, tomorrow, v] })).ready, false);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [a, b, tomorrow, v], maxPerDay: 4 })).ready, true);
+});
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
