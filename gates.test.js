@@ -285,5 +285,34 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+test('configurable maxPerDay and scheduledOnDay enforce daily cap across posted and scheduled', function () {
+  var v1 = { status: 'posted', postedAt: at(10, 0).toISOString() };
+  var v2 = { status: 'scheduled', publishAt: at(17, 0).toISOString() };
+  var v3 = G.approve(video({ id: 3, scheduledAt: at(19, 0).toISOString() }), at(11, 0));
+  assert.strictEqual(G.usedOnDay([v1, v2, v3], at(12, 0)), 2);
+  assert.strictEqual(G.evaluate(v3, ctx(at(19, 5), { videos: [v1, v2, v3] })).ready, false);
+  assert.strictEqual(G.evaluate(v3, ctx(at(19, 5), { videos: [v1, v2, v3], maxPerDay: 3 })).ready, true);
+});
+
+test('evaluateForSchedule approves future daytime slot and rejects quiet hours or near-term slot', function () {
+  var okFuture = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  var e = G.evaluateForSchedule(okFuture, ctx(at(10, 5), { videos: [okFuture] }));
+  assert.strictEqual(e.ready, true);
+  assert.strictEqual(e.publishAt, at(19, 0).toISOString());
+
+  var quiet = G.approve(video({ scheduledAt: at(23, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.evaluateForSchedule(quiet, ctx(at(10, 5), { videos: [quiet] })).ready, false);
+
+  var tooSoon = G.approve(video({ scheduledAt: at(10, 7).toISOString() }), at(10, 0));
+  assert.strictEqual(G.evaluateForSchedule(tooSoon, ctx(at(10, 5), { videos: [tooSoon] })).ready, false);
+});
+
+test('optional viralScore gate blocks auto-post below threshold when enabled', function () {
+  var v = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [v], minViralScore: 80, viralScore: 62 })).ready, false);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [v], minViralScore: 80, viralScore: 84 })).ready, true);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: [v], minViralScore: 0, viralScore: 20 })).ready, true);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -716,8 +716,126 @@
     };
   }
 
+  /* ---------- 7. 1M-View Viral Readiness Scorer ---------- */
+
+  var VIEW_TARGET = 1000000;
+
+  function scoreViralReadiness(video) {
+    var v = video || {};
+    var format = v.format === 'video' ? 'video' : 'short';
+    var checks = [];
+    var fixes = [];
+    var score = 0;
+
+    function add(id, label, pts, maxPts, detail, fix) {
+      var clamped = Math.max(0, Math.min(maxPts, Math.round(pts)));
+      score += clamped;
+      checks.push({ id: id, label: label, pts: clamped, max: maxPts, pass: clamped >= Math.ceil(maxPts * 0.7), detail: detail });
+      if (clamped < Math.ceil(maxPts * 0.7) && fix) fixes.push(fix);
+    }
+
+    // 1. Hook Power (30 pts)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length) {
+      bestHook = v.hookScores[0];
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (String(v.script || '').trim()) {
+      var firstLine = String(v.script).trim().split(/(?<=[.!?])\s+|\r?\n/)[0];
+      bestHook = scoreHook(firstLine);
+    }
+    var hookPts = bestHook ? (bestHook.verdict / 100) * 30 : 0;
+    add(
+      'hook', 'Hook power', hookPts, 30,
+      bestHook ? ('Best hook: ' + bestHook.verdict + '/100 (' + bestHook.band + ', ' + bestHook.formula + ')') : 'No hook written yet',
+      bestHook && bestHook.topFix ? ('Hook: ' + bestHook.topFix) : 'Write a concrete hook with a number, "you", and clear stakes.'
+    );
+
+    // 2. Title + Thumbnail Pairing (25 pts)
+    var title = String(v.title || '').trim();
+    var thumbText = String(v.thumbText || '').trim();
+    var tc = title ? checkTitle(title, thumbText) : null;
+    var pkgPts = tc ? (tc.score / 100) * 25 : 0;
+    var pkgFix = tc && tc.issues && tc.issues.length ? ('Packaging: ' + tc.issues[0].message) : 'Add a crisp title (≤60 chars) and 1-3 word non-duplicate thumbnail text.';
+    add(
+      'packaging', 'Title & thumbnail', pkgPts, 25,
+      tc ? ('Score ' + tc.score + '/100' + (thumbText ? ' · Thumb: "' + thumbText + '"' : ' · No thumb text')) : 'No title yet',
+      pkgFix
+    );
+
+    // 3. SEO & Feed Discovery (20 pts)
+    var desc = String(v.description || v.caption || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var seoPts = 0;
+    var seoNotes = [];
+    if (desc.length >= 60) { seoPts += 8; seoNotes.push('snippet'); }
+    if (tags.length >= 5) { seoPts += 7; seoNotes.push(tags.length + ' tags'); }
+    else if (tags.length >= 3) { seoPts += 4; seoNotes.push(tags.length + ' tags'); }
+    var hasShortsTag = /#shorts\b/i.test(title + ' ' + desc) || tags.some(function (t) { return /^shorts$/i.test(String(t).trim()); });
+    if (format === 'short') {
+      if (hasShortsTag) { seoPts += 5; seoNotes.push('#Shorts'); }
+    } else {
+      if (/\b0:00\b|\b00:00\b/.test(desc) || desc.length >= 160) { seoPts += 5; seoNotes.push('depth/chapters'); }
+    }
+    var seoFix = format === 'short' && !hasShortsTag
+      ? 'SEO: add #Shorts to the description and at least 5 specific tags.'
+      : tags.length < 5 ? 'SEO: add 5 to 15 targeted search tags and a keyword-rich first 2 lines.'
+      : desc.length < 60 ? 'SEO: write a 2-line keyword-rich description snippet above "...more".'
+      : 'SEO: include chapters starting at 0:00 or deepen the description.';
+    add('seo', 'SEO & discovery', seoPts, 20, seoNotes.length ? seoNotes.join(', ') : 'Missing description/tags', seoFix);
+
+    // 4. Format & Script Pacing (15 pts)
+    var script = String(v.script || '').trim();
+    var words = script ? script.split(/\s+/).filter(Boolean).length : 0;
+    var hasCheck = /\[CHECK\]/.test(script);
+    var hasVisualCue = /\[ON SCREEN:/i.test(script);
+    var hasFillerOpen = /^(hey guys|welcome back|hello everyone|in this video today|hi everyone)/i.test(script);
+    var pacePts = 0;
+    if (format === 'short') {
+      if (words >= 45 && words <= 135) pacePts += 7;
+      else if (words >= 25 && words <= 170) pacePts += 4;
+      if (hasVisualCue) pacePts += 4;
+      if (!hasFillerOpen && script) pacePts += 4;
+    } else {
+      if (words >= 180) pacePts += 7;
+      else if (words >= 90) pacePts += 4;
+      if (hasVisualCue || /\b0:00\b/.test(desc)) pacePts += 4;
+      if (!hasFillerOpen && script) pacePts += 4;
+    }
+    var paceDetail = words + ' words' + (hasVisualCue ? ', visual cues' : '') + (hasFillerOpen ? ', filler intro' : '');
+    var paceFix = hasFillerOpen
+      ? 'Pacing: cut the greeting opener ("hey guys / welcome back") and open on the hook.'
+      : !hasVisualCue ? 'Pacing: add [ON SCREEN: ...] visual pattern-interrupt cues.'
+      : format === 'short' ? 'Pacing: aim for 45-135 spoken words (~20-55s) for high Short completion & replays.'
+      : 'Pacing: expand the script with tight payoff beats (180+ words for long-form retention).';
+    add('pacing', format === 'short' ? 'Short pacing' : 'Video pacing', pacePts, 15, script ? paceDetail : 'No script yet', paceFix);
+
+    // 5. Publishing Hygiene (10 pts)
+    var hygPts = 0;
+    var hygNotes = [];
+    if (!hasCheck && !v.needsCheck) { hygPts += 5; hygNotes.push('no [CHECK]'); }
+    if (String(v.file || '').trim().match(/^https:\/\//i)) { hygPts += 3; hygNotes.push('https video'); }
+    if (v.scheduledAt) { hygPts += 2; hygNotes.push('scheduled'); }
+    var hygFix = (hasCheck || v.needsCheck)
+      ? 'Fact check: resolve every [CHECK] number before posting.'
+      : !String(v.file || '').trim().match(/^https:\/\//i) ? 'Video: attach a direct https:// video file link.'
+      : 'Schedule: assign a peak posting slot.';
+    add('hygiene', 'Upload hygiene', hygPts, 10, hygNotes.length ? hygNotes.join(', ') : 'Missing link/checks', hygFix);
+
+    var tier = score >= 80 ? 'Viral-ready' : score >= 65 ? 'Strong' : score >= 45 ? 'Needs polish' : 'Weak';
+    return {
+      score: score,
+      tier: tier,
+      format: format,
+      readyFor1M: score >= 80 && !hasCheck && !v.needsCheck,
+      checks: checks,
+      topFixes: fixes.slice(0, 3)
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
+    VIEW_TARGET: VIEW_TARGET,
     scoreHook: scoreHook,
     scoreHooks: scoreHooks,
     classifyHook: classifyHook,
@@ -726,6 +844,7 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    scoreViralReadiness: scoreViralReadiness
   };
 });

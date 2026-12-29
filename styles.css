@@ -491,4 +491,25 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- Shorts/Video badges, 1M tracker & settings ---------- */
+.chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip.fmt { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; }
+.chip.fmt-short { background: rgba(207, 58, 47, .12); color: var(--stop); }
+.chip.fmt-video { background: rgba(31, 91, 209, .12); color: var(--focus); }
+.btn-link {
+  border: 0; background: none; padding: 2px 4px; color: var(--focus);
+  font-size: 12.5px; font-weight: 600; text-decoration: underline; cursor: pointer;
+}
+.inline-link { color: var(--focus); font-weight: 600; text-underline-offset: 2px; }
+.sel {
+  width: 100%; min-width: 0; min-height: 48px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  font: inherit;
+}
+.check-row {
+  display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 14px; cursor: pointer;
+}
+.check-row input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; flex: none; }
+.viral-box { margin-top: 10px; }
+.metric-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 560px) { .metric-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

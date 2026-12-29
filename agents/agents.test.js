@@ -332,6 +332,21 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('script agent supports format=short (55-135w) and format=video (200-520w)', async () => {
+    const sOk = await A.makeApi(opts([{
+      hooks: ['Stop editing slow clips.', 'Save 3 hours today.', 'Cut dead air fast.'],
+      script: words(70),
+      caption: 'Fast edit tip #Shorts'
+    }])).script({ topic: 'Fast edits', format: 'short', sourceText: 'Source fact.' });
+    assert.strictEqual(sOk.ok, true);
+
+    const vShort = await A.makeApi(opts([
+      { hooks: ['Hook one.', 'Hook two.', 'Hook three.'], script: words(80), caption: 'Cap' },
+      { hooks: ['Hook one.', 'Hook two.', 'Hook three.'], script: words(240), caption: 'Cap' }
+    ])).script({ topic: 'Deep guide', format: 'video', sourceText: 'Source fact.' });
+    assert.strictEqual(vShort.ok, true);
+    assert.strictEqual(vShort.tries, 2);
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
