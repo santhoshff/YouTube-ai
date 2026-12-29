@@ -246,28 +246,35 @@ const research = {
 const script = {
   temperature: 0.8,
   system:
-    'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
+    'You write YouTube video scripts optimized for audience retention. Use only facts that are in the source text you are given. ' +
     'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the creator voice if given. ' +
     'No channel intro, no "welcome back", no subscribe pitch in the opening. ' +
     'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
     'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
-    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
+    'For Shorts: write 90 to 170 words, mark visual beats with [ON SCREEN: ...], and end with a line that loops naturally back to the opening hook. ' +
+    'For long-form Videos: write 180 to 650 words structured as hook -> stakes -> proof/steps -> payoff with [ON SCREEN: ...] beats. ' +
+    '"caption" is under 300 characters.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isVideo = String(input.format || '').toLowerCase() === 'video';
+    return 'Format: ' + (isVideo ? 'Long-form YouTube Video (16:9, 180-650 words, strong chapters/payoff)' : 'YouTube Short (9:16 vertical, 90-170 words, <=60s, seamless loop ending)') + '\n' +
+      'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
       'Source text (the only facts you may use):\n' + input.sourceText;
   },
   validate(raw, input) {
+    const isVideo = String((input && input.format) || '').toLowerCase() === 'video';
+    const minW = isVideo ? 180 : 90;
+    const maxW = isVideo ? 650 : 170;
     const errors = [];
     const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
     if (hooks.length < 3 || hooks.length > 5) errors.push('Give 3 to 5 hooks.');
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    if (words < minW || words > maxW) errors.push('The script has ' + words + ' words. It needs ' + minW + ' to ' + maxW + '.');
     const caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
@@ -300,7 +307,10 @@ const title = {
     'Each title is 70 characters or fewer. "thumbText" is 1 to 3 words for the thumbnail image. ' +
     '"thumbnail" is one sentence under 200 characters describing the visual, expression, and contrast. "description" is 2 or 3 sentences.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isShort = String(input.format || '').toLowerCase() === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (aim under 55 chars, instant curiosity)' : 'Long-form YouTube Video (CTR-focused pairing, main subject in first 40 chars)') + '\n' +
+      'Topic: ' + input.topic + '\n' +
+      (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       formatVoice(input.voice) +
       'Script:\n' + input.script;
   },
@@ -335,11 +345,14 @@ const seo = {
   system:
     'You write search-facing YouTube descriptions, disambiguating tags, and target search queries. ' +
     'The first 2 lines of the description are the search snippet above "...more" and must carry the exact words viewers search for. ' +
+    'For Shorts, include #Shorts in the description and "Shorts" in the tags. ' +
     'Include chapters if provided. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). ' +
     'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
     '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
   prompt(input) {
-    return 'Title: ' + input.title + '\n' +
+    const isShort = String(input.format || '').toLowerCase() === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (must include #Shorts)' : 'Long-form YouTube Video') + '\n' +
+      'Title: ' + input.title + '\n' +
       formatVoice(input.voice) +
       (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
       (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
@@ -347,10 +360,11 @@ const seo = {
   },
   validate(raw, input) {
     const errors = [];
-    const description = String((raw && raw.description) || '').trim();
+    const isShort = String((input && input.format) || '').toLowerCase() === 'short';
+    let description = String((raw && raw.description) || '').trim();
     if (!description) errors.push('The description is empty.');
     if (description.length > 5000) errors.push('The description is longer than 5000 characters.');
-    const tags = Array.isArray(raw && raw.tags)
+    let tags = Array.isArray(raw && raw.tags)
       ? [...new Set(raw.tags.map(t => String(t).trim().slice(0, 30)).filter(Boolean))].slice(0, 15)
       : [];
     if (tags.length < 3) errors.push('Give 3 to 15 disambiguating tags.');
@@ -359,6 +373,11 @@ const seo = {
       : [];
     if (queries.length !== 3) errors.push('Give exactly 3 target search queries.');
     if (errors.length) return { ok: false, errors };
+
+    if (isShort) {
+      description = ytTools.ensureHashtagShorts(description);
+      if (!tags.some(t => t.toLowerCase() === 'shorts')) tags = tags.slice(0, 14).concat(['Shorts']);
+    }
 
     const head = (String(input.title || '') + ' ' + description.split(/\r?\n/).slice(0, 2).join(' ')).toLowerCase();
     const queryChecks = queries.map(q => {
@@ -436,7 +455,23 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+  const totalViews = list.reduce((s, v) => s + v.views, 0);
+  const byFormat = {};
+  list.forEach(v => {
+    const f = String(v.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+    if (!byFormat[f]) byFormat[f] = { count: 0, views: 0 };
+    byFormat[f].count++;
+    byFormat[f].views += v.views;
+  });
+  Object.keys(byFormat).forEach(f => { byFormat[f].average = byFormat[f].views / byFormat[f].count; });
+  const bestVideo = rows.slice().sort((a, b) => b.views - a.views)[0] || null;
+  const milestones = {
+    k1: list.filter(v => v.views >= 1000).length,
+    k10: list.filter(v => v.views >= 10000).length,
+    k100: list.filter(v => v.views >= 100000).length,
+    m1: list.filter(v => v.views >= ytTools.TARGET_VIEWS).length
+  };
+  return { ready: true, average: avg, totalViews, rows, lesson, bestHour, byFormat, bestVideo, milestones };
 }
 
 /* ---------- the whole thing, one call each ---------- */

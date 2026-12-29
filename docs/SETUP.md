@@ -11,7 +11,11 @@ Everything below is off until you do it. Nothing posts without all five gates, y
 5. In the app: Approve tab > Connections > **Connect YouTube**, sign in, allow.
 
 Good to know
-- Uploads are **private** unless `YOUTUBE_PRIVACY` is `unlisted` or `public`. Google also keeps uploads from unaudited projects private. Make a video public in YouTube Studio, or get the project audited.
+- Instant uploads are **private** unless `YOUTUBE_PRIVACY` is `unlisted` or `public`. Google also keeps uploads from unaudited projects private. Make a video public in YouTube Studio, or get the project audited.
+- **Native YouTube scheduling (`publishAt`)**: when Auto-schedule is ON and an approved video's slot is in the future, Reelworks uploads it immediately as `private` with `status.publishAt` so YouTube publishes at the exact slot without waiting for Vercel's once-daily cron.
+- **Shorts & Long-form**: Shorts automatically append `#Shorts` and the `Shorts` tag on upload (use a 9:16 vertical `.mp4`). Long-form videos extract Short cuts automatically in Autopilot; tap **Queue as Short** in Scripts to turn any extracted clip into a queueable upload.
+- **Category ID**: defaults to `28` (Science & Technology). Override with `YOUTUBE_CATEGORY_ID` (e.g. `27` Education, `22` People & Blogs, `24` Entertainment).
+- **Live stats sync & 1M-view target**: uses your existing `youtube.readonly` scope (no reconnect needed) to sync `views`, `likes`, `comments`, and publish status every 30 min in Autopilot (or via **Sync stats** in Connections / Report). Winning formats and best hours feed straight back into script and title prompts. Note: no tool can guarantee 1M views per video—Reelworks optimizes every controllable lever (hook, title/thumbnail pairing, SEO, `#Shorts`, cadence, and peak `publishAt` timing), while reach depends on audience CTR, retention, and shares.
 - A test-mode Google sign-in expires after 7 days. Publish the consent screen to "In production" to avoid reconnecting weekly.
 - The video must be a direct https download link (the file is streamed through the server; the limit is 256 MB and 60 seconds).
 
@@ -19,7 +23,7 @@ Good to know
 Needs no Twilio, ElevenLabs, or paid API keys:
 1. Open the Reelworks app → **Approve** tab → **Connections** → **Free Manager Ring (ntfy.sh)** → tap **Turn on Free Ring**.
 2. Install the free open-source **ntfy** app on your Android phone and subscribe to the topic shown in Connections (tap **Test ring** to verify).
-3. Whenever a video is attached (or Autopilot finishes one), ntfy rings your phone loudly; tapping **Answer Call** opens Meera's voice call inside Reelworks, speaks the details aloud, listens for "Yes / Wait / No" (or button tap), and auto-posts after your OK.
+3. Whenever a video is attached (or Autopilot finishes one), ntfy rings your phone loudly; tapping **Answer Call** opens Meera's voice call inside Reelworks, speaks the details aloud, listens for "Yes / Wait / No" (or button tap), and auto-posts or auto-schedules after your OK.
 
 ## 3. Paid SIM Phone calls (optional, ElevenLabs + Twilio)
 Needs: an ElevenLabs agent, a phone number attached to it, and your own number.
@@ -29,10 +33,11 @@ Needs: an ElevenLabs agent, a phone number attached to it, and your own number.
 4. Server variables: `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID`, `ELEVENLABS_PHONE_ID`, `MY_PHONE` (like +919876543210), `ELEVENLABS_WEBHOOK_SECRET`.
 5. In the app: Autopilot automatically phones you when an edited video is ready for final approval (or you can tap **Call me about this**).
 
-What a call can do: give your OK (which automatically posts the video to YouTube when all five gates pass in Autopilot mode), or ask for a call-back. A "no" leaves the video unapproved.
+What a call can do: give your OK (which automatically uploads or schedules the video to YouTube when Autopilot is on), or ask for a call-back. A "no" leaves the video unapproved.
 
-## 4. Continuous Autopilot (optional, 5 minutes)
-Vercel Hobby runs `/api/cron` once per day automatically (`0 3 * * *` UTC). For continuous hands-free runs every 10–15 minutes:
+## 4. Continuous Autopilot every 15 minutes (free)
+Vercel Hobby runs `/api/cron` once per day automatically (`0 3 * * *` UTC). This repo includes `.github/workflows/autopilot.yml` to run every 15 minutes for free:
 1. Set `CRON_SECRET` to a random password in Vercel Environment Variables.
-2. Add a free scheduler (like cron-job.org) hitting `https://reelworks-teal.vercel.app/api/cron` with header `Authorization: Bearer <your CRON_SECRET>` (or `?secret=<your CRON_SECRET>`) every 15 minutes.
-3. Autopilot will automatically research topics, draft scripts/titles/SEO, ring your phone once an edited video file is attached, and upload to YouTube right after your OK.
+2. Add the same `CRON_SECRET` in GitHub → Settings → Secrets and variables → Actions (optionally set `REELWORKS_URL` if your domain differs from `https://reelworks-teal.vercel.app`).
+3. Until `CRON_SECRET` is set, the workflow safely skips without failing. (You can also point `cron-job.org` at `/api/cron` with `Authorization: Bearer <CRON_SECRET>`.)
+4. Autopilot will research topics, draft Short/Video scripts, titles, SEO, and Shorts cuts, ring your phone once an edited `.mp4` link is attached, upload/schedule to YouTube via `publishAt` right after your OK, and sync live views every 30 minutes.

@@ -217,10 +217,66 @@
     return { state: next, ok: false, message: 'Not understood. Nothing changed.' };
   }
 
+  function scheduledOnDay(videos, targetDate) {
+    var key = dayKey(targetDate);
+    var n = 0;
+    (videos || []).forEach(function (v) {
+      if (v.status === 'posted' && v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
+      else if (v.status === 'scheduled' && (v.scheduledPublishAt || v.scheduledAt) && dayKey(new Date(v.scheduledPublishAt || v.scheduledAt)) === key) n++;
+    });
+    return n;
+  }
+
+  /* Checks if an approved video can be uploaded ahead of time as private with YouTube publishAt.
+     Uses the same OK, unchanged-fingerprint, running, complete, and daily-limit gates. */
+  function canSchedule(video, ctx) {
+    var now = ctx.now || new Date();
+    if (video.status === 'posted' || video.status === 'scheduled') return { ready: false, final: video.status, gates: [], blockers: [] };
+    if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
+
+    var gates = [];
+    if (!isComplete(video)) {
+      gates.push({ id: 'complete', label: 'Video, title and caption', pass: false, detail: 'Something is missing' });
+    }
+    var hasOk = video.ok === 'yes';
+    var same = hasOk && video.okMark === fingerprint(video);
+    gates.push({ id: 'ok', label: 'Your OK', pass: hasOk, detail: hasOk ? 'Given' : 'Not given yet' });
+    gates.push({
+      id: 'same', label: 'Same file and caption', pass: same,
+      detail: same ? 'Unchanged since your OK'
+        : hasOk ? 'Changed after your OK. Approve again.'
+        : 'Needs your OK first'
+    });
+
+    var at = video.scheduledAt ? new Date(video.scheduledAt) : null;
+    var validTime = !!(at && !isNaN(at.getTime()));
+    var used = validTime ? scheduledOnDay(ctx.videos, at) : postedToday(ctx.videos, now);
+    gates.push({
+      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
+      detail: used + ' of ' + MAX_PER_DAY + ' slots used for ' + (validTime ? dayWord(at, now) : 'today')
+    });
+
+    var futureOk = validTime && at.getTime() >= now.getTime() + 2 * 60000 && !isQuietHour(at);
+    gates.push({
+      id: 'time', label: 'Future slot', pass: futureOk,
+      detail: !validTime ? 'No time set'
+        : isQuietHour(at) ? 'Slot falls in quiet hours'
+        : at.getTime() < now.getTime() + 2 * 60000 ? 'Slot is not in the future'
+        : 'Schedules for ' + dayWord(at, now) + ' at ' + clock(at)
+    });
+    gates.push({
+      id: 'running', label: 'Factory running', pass: !ctx.paused,
+      detail: ctx.paused ? 'Paused' : 'Running'
+    });
+
+    var blockers = gates.filter(function (g) { return !g.pass; });
+    return { ready: blockers.length === 0, gates: gates, blockers: blockers, publishAt: validTime ? at.toISOString() : null };
+  }
+
   return {
     MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    postedToday: postedToday, scheduledOnDay: scheduledOnDay, nextSlot: nextSlot, evaluate: evaluate, canSchedule: canSchedule, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };

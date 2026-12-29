@@ -716,8 +716,176 @@
     };
   }
 
+  /* ---------- 7. 1M-View Readiness & Milestones ---------- */
+
+  var TARGET_VIEWS = 1000000;
+  var VIEW_MILESTONES = [1000, 10000, 100000, 500000, 1000000];
+
+  function ensureHashtagShorts(text) {
+    var t = String(text || '').trim();
+    if (/(^|\s)#shorts\b/i.test(t)) return t;
+    return t ? (t + '\n\n#Shorts') : '#Shorts';
+  }
+
+  function isShortFormat(video) {
+    return String((video && video.format) || '').toLowerCase() === 'short';
+  }
+
+  function checkReadiness(video) {
+    var v = video || {};
+    var isShort = isShortFormat(v);
+    var checks = [];
+
+    // 1. Hook strength (25 pts)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length) {
+      bestHook = v.hookScores.reduce(function (b, cur) { return (!b || (cur && cur.verdict > b.verdict)) ? cur : b; }, null);
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0] || null;
+    }
+    var hookScoreVal = bestHook ? (Number(bestHook.verdict) || 0) : 0;
+    var hookPts = Math.round((clamp(hookScoreVal, 0, 100) / 100) * 25);
+    checks.push({
+      id: 'hook',
+      label: 'Hook strength',
+      pts: hookPts,
+      max: 25,
+      pass: hookScoreVal >= 65,
+      fix: bestHook ? (hookScoreVal >= 65 ? 'Strong opening hook (' + hookScoreVal + '/100).' : 'Weakest: ' + bestHook.weakest + ' — ' + bestHook.fix) : 'Write a script to generate scored hooks.'
+    });
+
+    // 2. Title + thumbnail pairing (25 pts)
+    var titleText = String(v.title || '').trim();
+    var thumbText = String(v.thumbText || '').trim();
+    var tc = titleText ? checkTitle(titleText, thumbText) : { score: 0, issues: [{ message: 'Add a title.' }] };
+    var titlePts = Math.round((clamp(tc.score, 0, 100) / 100) * 25);
+    checks.push({
+      id: 'title',
+      label: 'Title & thumbnail pairing',
+      pts: titlePts,
+      max: 25,
+      pass: tc.score >= 72 && !!titleText,
+      fix: tc.issues.length ? tc.issues[0].message : 'Clean title/thumbnail pairing.'
+    });
+
+    // 3. SEO & discoverability (20 pts)
+    var desc = String(v.description || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var matchedQueries = Array.isArray(v.queryChecks) ? v.queryChecks.filter(function (q) { return q && q.matched; }).length : 0;
+    var seoPts = 0;
+    if (desc.length >= 60) seoPts += 6;
+    else if (desc.length > 0) seoPts += 3;
+    if (tags.length >= 8) seoPts += 6;
+    else if (tags.length >= 3) seoPts += 4;
+    if (matchedQueries >= 2) seoPts += 4;
+    else if (matchedQueries === 1) seoPts += 2;
+    if (isShort) {
+      if (/(^|\s)#shorts\b/i.test(titleText + ' ' + desc)) seoPts += 4;
+    } else if (/^\s*0?:?00\s+/m.test(desc) || desc.length >= 200) {
+      seoPts += 4;
+    }
+    seoPts = clamp(seoPts, 0, 20);
+    var seoFix = [];
+    if (desc.length < 60) seoFix.push('expand first 2 lines for search snippet');
+    if (tags.length < 8) seoFix.push('add 8–15 disambiguating tags');
+    if (matchedQueries < 2) seoFix.push('match target queries in title/top 2 lines');
+    if (isShort && !/(^|\s)#shorts\b/i.test(titleText + ' ' + desc)) seoFix.push('include #Shorts');
+    if (!isShort && !/^\s*0?:?00\s+/m.test(desc)) seoFix.push('add timestamp chapters starting at 0:00');
+    checks.push({
+      id: 'seo',
+      label: isShort ? 'Shorts SEO & #Shorts tag' : 'SEO snippet, tags & chapters',
+      pts: seoPts,
+      max: 20,
+      pass: seoPts >= 14,
+      fix: seoFix.length ? seoFix.join('; ') : 'Search metadata looks ready.'
+    });
+
+    // 4. Script & fact integrity (20 pts)
+    var scriptText = String(v.script || '').trim();
+    var wc = scriptText ? scriptText.split(/\s+/).filter(Boolean).length : 0;
+    var hasBeats = /\[ON SCREEN:/i.test(scriptText);
+    var noCheckFlags = !v.needsCheck && !/\[CHECK\]/.test(scriptText);
+    var scriptPts = 0;
+    var rangeOk = isShort ? (wc >= 35 && wc <= 175) : (wc >= 120 && wc <= 700);
+    if (rangeOk) scriptPts += 10;
+    else if (wc >= 20) scriptPts += 5;
+    if (noCheckFlags && wc > 0) scriptPts += 6;
+    if (hasBeats) scriptPts += 4;
+    scriptPts = clamp(scriptPts, 0, 20);
+    var scriptFix = [];
+    if (!wc) scriptFix.push('write the script');
+    else if (!rangeOk) scriptFix.push(isShort ? 'aim for 35–175 words (<=60s vertical Short)' : 'aim for 120–700 words for a structured video');
+    if (!noCheckFlags) scriptFix.push('resolve [CHECK] facts before filming');
+    if (!hasBeats && wc > 0) scriptFix.push('add [ON SCREEN: ...] visual cues for retention');
+    checks.push({
+      id: 'script',
+      label: 'Script pacing & fact check',
+      pts: scriptPts,
+      max: 20,
+      pass: scriptPts >= 15,
+      fix: scriptFix.length ? scriptFix.join('; ') : 'Pacing and facts verified.'
+    });
+
+    // 5. Upload packaging (10 pts)
+    var hasCaption = !!String(v.caption || '').trim();
+    var hasThumbOverlay = !!thumbText && titleWords(thumbText).length <= 4;
+    var hasHttpsFile = /^https:\/\/\S+/i.test(String(v.file || '').trim());
+    var pkgPts = (hasCaption ? 3 : 0) + (hasThumbOverlay ? 3 : 0) + (hasHttpsFile ? 4 : 0);
+    var pkgFix = [];
+    if (!hasCaption) pkgFix.push('add caption');
+    if (!hasThumbOverlay) pkgFix.push('add 1–3 word thumbnail text');
+    if (!hasHttpsFile) pkgFix.push('attach direct https:// .mp4 link');
+    checks.push({
+      id: 'packaging',
+      label: 'Upload packaging',
+      pts: pkgPts,
+      max: 10,
+      pass: pkgPts >= 10,
+      fix: pkgFix.length ? pkgFix.join('; ') : 'Ready to upload.'
+    });
+
+    var score = clamp(checks.reduce(function (s, c) { return s + c.pts; }, 0), 0, 100);
+    var band = score >= 80 ? 'READY' : score >= 60 ? 'CLOSE' : 'FIX';
+    return {
+      score: score,
+      band: band,
+      format: isShort ? 'short' : 'video',
+      targetViews: TARGET_VIEWS,
+      checks: checks
+    };
+  }
+
+  function milestoneProgress(video, now) {
+    var v = video || {};
+    var views = Number.isFinite(Number(v.views)) && Number(v.views) >= 0 ? Math.floor(Number(v.views)) : 0;
+    var likes = Number.isFinite(Number(v.likes)) && Number(v.likes) >= 0 ? Math.floor(Number(v.likes)) : 0;
+    var comments = Number.isFinite(Number(v.comments)) && Number(v.comments) >= 0 ? Math.floor(Number(v.comments)) : 0;
+    var pct = Math.min(100, Math.round((views / TARGET_VIEWS) * 10000) / 100);
+    var reached = VIEW_MILESTONES.filter(function (m) { return views >= m; });
+    var nextMilestone = VIEW_MILESTONES.find(function (m) { return views < m; }) || null;
+    var postedMs = v.postedAt ? new Date(v.postedAt).getTime() : NaN;
+    var nowMs = (now instanceof Date ? now : new Date(now || Date.now())).getTime();
+    var hoursLive = Number.isFinite(postedMs) && nowMs > postedMs ? Math.max(0.25, (nowMs - postedMs) / 3600000) : null;
+    var viewsPerHour = hoursLive !== null ? Math.round((views / hoursLive) * 10) / 10 : null;
+    var engagementRate = views > 0 ? Math.round(((likes + comments) / views) * 10000) / 100 : 0;
+    return {
+      views: views,
+      likes: likes,
+      comments: comments,
+      targetViews: TARGET_VIEWS,
+      pct: pct,
+      reached: reached,
+      nextMilestone: nextMilestone,
+      remaining: Math.max(0, TARGET_VIEWS - views),
+      viewsPerHour: viewsPerHour,
+      engagementRate: engagementRate
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
+    TARGET_VIEWS: TARGET_VIEWS,
+    VIEW_MILESTONES: VIEW_MILESTONES,
     scoreHook: scoreHook,
     scoreHooks: scoreHooks,
     classifyHook: classifyHook,
@@ -726,6 +894,9 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    ensureHashtagShorts: ensureHashtagShorts,
+    checkReadiness: checkReadiness,
+    milestoneProgress: milestoneProgress
   };
 });

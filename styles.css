@@ -491,4 +491,19 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
+/* ---------- Shorts / Video badges & form select ---------- */
+.chip.fmt-short { background: #fbe4e6; color: #9c1b29; }
+.chip.fmt-video { background: #e1ebff; color: #1d44a8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .chip.fmt-short { background: #4a1e25; color: #ff9eaa; }
+  :root:not([data-theme="light"]) .chip.fmt-video { background: #1d2f58; color: #9fc0ff; }
+}
+:root[data-theme="dark"] .chip.fmt-short { background: #4a1e25; color: #ff9eaa; }
+:root[data-theme="dark"] .chip.fmt-video { background: #1d2f58; color: #9fc0ff; }
+.edit select {
+  width: 100%; min-height: 44px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font: inherit;
+}
+
 

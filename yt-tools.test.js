@@ -107,5 +107,45 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('1M-View Readiness & Milestones');
+test('ensureHashtagShorts appends once and skips duplicates', () => {
+  assert.strictEqual(T.ensureHashtagShorts('Cool tip'), 'Cool tip\n\n#Shorts');
+  assert.strictEqual(T.ensureHashtagShorts('Cool tip #shorts'), 'Cool tip #shorts');
+  assert.strictEqual(T.ensureHashtagShorts(''), '#Shorts');
+});
+test('checkReadiness scores a polished Short higher than an incomplete draft', () => {
+  const strongShort = T.checkReadiness({
+    format: 'short',
+    title: '7 free AI tools that save 4 hours',
+    thumbText: 'ZERO COST',
+    caption: 'Save this list.',
+    description: 'Try these 7 free AI tools today to save 4 hours editing.\n\n#Shorts',
+    tags: ['ai tools', 'free ai', 'shorts', 'editing', 'captions', 'creator', 'youtube', 'video'],
+    queryChecks: [{ query: 'free ai tools', matched: true }, { query: 'save hours editing', matched: true }],
+    hookScores: [{ verdict: 88, weakest: 'BREVITY', fix: '' }],
+    script: '[ON SCREEN: 7 apps] ' + Array(60).fill('word').join(' '),
+    file: 'https://cdn.example.com/short.mp4',
+    needsCheck: false
+  });
+  const weakDraft = T.checkReadiness({ format: 'video', title: 'Test' });
+  assert.strictEqual(strongShort.band, 'READY');
+  assert.ok(strongShort.score >= 85);
+  assert.strictEqual(weakDraft.band, 'FIX');
+  assert.ok(weakDraft.score < strongShort.score);
+});
+test('milestoneProgress tracks 1M target, velocity, and engagement rate', () => {
+  const now = new Date('2026-12-20T12:00:00Z');
+  const mp = T.milestoneProgress({
+    views: 250000, likes: 12500, comments: 2500,
+    postedAt: '2026-12-20T02:00:00Z'
+  }, now);
+  assert.strictEqual(mp.pct, 25);
+  assert.strictEqual(mp.remaining, 750000);
+  assert.strictEqual(mp.nextMilestone, 500000);
+  assert.deepStrictEqual(mp.reached, [1000, 10000, 100000]);
+  assert.strictEqual(mp.viewsPerHour, 25000);
+  assert.strictEqual(mp.engagementRate, 6);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

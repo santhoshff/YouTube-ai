@@ -285,5 +285,27 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+console.log('Native publishAt scheduling');
+test('canSchedule allows approved future slot outside quiet hours', function () {
+  var v = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  var r = G.canSchedule(v, ctx(at(12, 0), { videos: [v] }));
+  assert.strictEqual(r.ready, true);
+  assert.strictEqual(r.publishAt, v.scheduledAt);
+});
+test('canSchedule blocks unapproved, quiet-hour, past, paused, and over-limit slots', function () {
+  var unok = video({ scheduledAt: at(19, 0).toISOString() });
+  assert.strictEqual(G.canSchedule(unok, ctx(at(12, 0), { videos: [unok] })).ready, false);
+  var quiet = G.approve(video({ scheduledAt: at(23, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.canSchedule(quiet, ctx(at(12, 0), { videos: [quiet] })).ready, false);
+  var past = G.approve(video({ scheduledAt: at(11, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.canSchedule(past, ctx(at(12, 0), { videos: [past] })).ready, false);
+  var paused = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.canSchedule(paused, ctx(at(12, 0), { paused: true, videos: [paused] })).ready, false);
+  var s1 = video({ id: 1, status: 'scheduled', scheduledPublishAt: at(12, 0).toISOString() });
+  var s2 = video({ id: 2, status: 'scheduled', scheduledPublishAt: at(15, 0).toISOString() });
+  assert.strictEqual(G.scheduledOnDay([s1, s2], at(19, 0)), 2);
+  assert.strictEqual(G.canSchedule(paused, ctx(at(10, 0), { videos: [s1, s2, paused] })).ready, false);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
