@@ -107,5 +107,34 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('1M-View Viral Readiness Scorer');
+test('scoreViralReadiness scores complete packaged Short higher than weak draft and blocks [CHECK]', () => {
+  const strong = T.scoreViralReadiness({
+    format: 'short',
+    title: '3 free AI tools saving you 5 hours/week',
+    thumbText: 'STOP PAYING',
+    hooks: ['97% of creators waste 5 hours daily before using this free tool.'],
+    script: '[ON SCREEN: Split screen timer] ' + new Array(60).fill('word').join(' '),
+    description: 'Save 5 hours every week with 3 free AI tools built for fast YouTube Shorts workflows. #Shorts',
+    tags: ['ai tools', 'youtube shorts', 'productivity', 'free ai', 'shorts'],
+    file: 'https://cdn.example.com/short.mp4',
+    scheduledAt: '2026-12-30T13:30:00.000Z',
+    needsCheck: false
+  });
+  const weak = T.scoreViralReadiness({
+    format: 'short',
+    title: 'Hey guys amazing video',
+    script: 'Hey guys welcome back today [CHECK] short.',
+    description: 'Hi',
+    tags: [],
+    needsCheck: true
+  });
+  assert.strictEqual(T.VIEW_TARGET, 1000000);
+  assert.ok(strong.score > weak.score + 30, 'strong=' + strong.score + ' weak=' + weak.score);
+  assert.strictEqual(weak.readyFor1M, false);
+  assert.ok(weak.topFixes.length > 0);
+  assert.strictEqual(strong.checks.length, 5);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

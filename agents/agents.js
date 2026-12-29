@@ -246,15 +246,21 @@ const research = {
 const script = {
   temperature: 0.8,
   system:
-    'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
+    'You write high-retention YouTube scripts. Use only facts that are in the source text you are given. ' +
     'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the creator voice if given. ' +
     'No channel intro, no "welcome back", no subscribe pitch in the opening. ' +
     'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
+    'For Shorts, aim for a tight loopable ending and visual beat cues [ON SCREEN: ...]. For long-form videos, build tension across clear sections and pay off the promise. ' +
     'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
-    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
+    '"script" marks visual beats with [ON SCREEN: ...] when helpful and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const fmtLine = input.format === 'video'
+      ? 'Format: Long-form YouTube Video (200 to 520 words, structured hook -> tension -> value steps -> payoff)\n'
+      : input.format === 'short'
+        ? 'Format: YouTube Short (55 to 135 words, fast-paced vertical 9:16, end with a line that loops cleanly back into the hook)\n'
+        : 'Format: Short vertical video (90 to 170 words)\n';
+    return 'Topic: ' + input.topic + '\n' + fmtLine +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
@@ -267,7 +273,9 @@ const script = {
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    const minW = input.format === 'video' ? 200 : input.format === 'short' ? 55 : 90;
+    const maxW = input.format === 'video' ? 520 : input.format === 'short' ? 135 : 170;
+    if (words < minW || words > maxW) errors.push('The script has ' + words + ' words. It needs ' + minW + ' to ' + maxW + '.');
     const caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
@@ -300,7 +308,8 @@ const title = {
     'Each title is 70 characters or fewer. "thumbText" is 1 to 3 words for the thumbnail image. ' +
     '"thumbnail" is one sentence under 200 characters describing the visual, expression, and contrast. "description" is 2 or 3 sentences.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const fmt = input.format === 'short' ? 'Format: YouTube Short (keep titles punchy under 55 chars for mobile feed)\n' : input.format === 'video' ? 'Format: Long-form YouTube Video\n' : '';
+    return 'Topic: ' + input.topic + '\n' + fmt +
       formatVoice(input.voice) +
       'Script:\n' + input.script;
   },
@@ -335,11 +344,12 @@ const seo = {
   system:
     'You write search-facing YouTube descriptions, disambiguating tags, and target search queries. ' +
     'The first 2 lines of the description are the search snippet above "...more" and must carry the exact words viewers search for. ' +
-    'Include chapters if provided. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). ' +
+    'Include chapters if provided. For Shorts, include #Shorts in the description and "shorts" in the tags. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). ' +
     'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
     '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
   prompt(input) {
-    return 'Title: ' + input.title + '\n' +
+    const fmt = input.format === 'short' ? 'Format: YouTube Short (include #Shorts)\n' : input.format === 'video' ? 'Format: Long-form YouTube Video\n' : '';
+    return 'Title: ' + input.title + '\n' + fmt +
       formatVoice(input.voice) +
       (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
       (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
@@ -425,6 +435,32 @@ function computeInsights(videos) {
   });
   const lesson = best && best.mean >= 1.5 ? best : null;
 
+  const byFormat = {};
+  ['short', 'video'].forEach(fmt => {
+    const sub = rows.filter(r => String(r.format || r.kind || '').toLowerCase() === fmt);
+    if (sub.length) {
+      byFormat[fmt] = {
+        count: sub.length,
+        avgViews: Math.round(sub.reduce((sum, x) => sum + x.views, 0) / sub.length),
+        mean: sub.reduce((sum, x) => sum + x.times, 0) / sub.length
+      };
+    }
+  });
+
+  const byFormula = {};
+  rows.forEach(r => {
+    const f = r.hookFormula || (r.hookScores && r.hookScores[0] && r.hookScores[0].formula) || '';
+    if (!f || f === 'Unclassified') return;
+    (byFormula[f] = byFormula[f] || []).push(r.times);
+  });
+  let bestFormula = null;
+  Object.keys(byFormula).forEach(f => {
+    const a = byFormula[f];
+    if (a.length < 2) return;
+    const mean = a.reduce((s, x) => s + x, 0) / a.length;
+    if (!bestFormula || mean > bestFormula.mean) bestFormula = { formula: f, mean, count: a.length };
+  });
+
   const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
   let bestHour = null;
   if (recent.length >= 10) {
@@ -436,7 +472,24 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+  return { ready: true, average: avg, rows, lesson, bestHour, byFormat, bestFormula };
+}
+
+function formatLesson(videos) {
+  const ins = computeInsights((videos || []).filter(x => x.status === 'posted' && typeof x.views === 'number'));
+  if (!ins || !ins.ready) return '';
+  const parts = [];
+  if (ins.lesson) parts.push(ins.lesson.kind + ' videos average ' + ins.lesson.mean.toFixed(1) + 'x views.');
+  if (ins.byFormat && ins.byFormat.short && ins.byFormat.video) {
+    parts.push('Shorts average ' + ins.byFormat.short.avgViews + ' views vs long-form ' + ins.byFormat.video.avgViews + ' views.');
+  }
+  if (ins.bestFormula && ins.bestFormula.mean >= 1.2) {
+    parts.push('Top hook formula: ' + ins.bestFormula.formula + ' (' + ins.bestFormula.mean.toFixed(1) + 'x avg).');
+  }
+  if (ins.bestHour) {
+    parts.push('Best posting hour: ' + ins.bestHour.hour + ':00.');
+  }
+  return parts.join(' ');
 }
 
 /* ---------- the whole thing, one call each ---------- */
@@ -455,6 +508,6 @@ function makeApi(options) {
 }
 
 module.exports = {
-  AGENTS, DEFAULT_MODEL, FALLBACK_MODELS, thinkingFor, isGemini3, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
+  AGENTS, DEFAULT_MODEL, FALLBACK_MODELS, thinkingFor, isGemini3, makeApi, runAgent, callGemini, computeInsights, formatLesson, scoreTopic, GeminiError,
   _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson, formatVoice }
 };

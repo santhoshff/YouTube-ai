@@ -72,6 +72,12 @@
     return h >= QUIET_START || h < QUIET_END;
   }
 
+  function maxPerDayOf(ctx) {
+    var n = ctx && Number(ctx.maxPerDay);
+    if (Number.isFinite(n) && n >= 1) return Math.min(10, Math.floor(n));
+    return MAX_PER_DAY;
+  }
+
   function postedToday(videos, now) {
     var key = dayKey(now);
     var n = 0;
@@ -79,6 +85,19 @@
       if (v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
     });
     return n;
+  }
+
+  function scheduledOnDay(videos, targetDate) {
+    var key = dayKey(targetDate);
+    var n = 0;
+    (videos || []).forEach(function (v) {
+      if (v.status === 'scheduled' && (v.publishAt || v.scheduledAt) && dayKey(new Date(v.publishAt || v.scheduledAt)) === key) n++;
+    });
+    return n;
+  }
+
+  function usedOnDay(videos, targetDate) {
+    return postedToday(videos, targetDate) + scheduledOnDay(videos, targetDate);
   }
 
   /* The next time this video's slot (same hour and minute) comes round,
@@ -111,12 +130,25 @@
     return g;
   }
 
-  /* Check one video against the five gates.
-     ctx = { now: Date, paused: boolean, videos: [all videos] } */
+  function viralGate(ctx) {
+    var min = Number(ctx && ctx.minViralScore) || 0;
+    if (min <= 0 || typeof (ctx && ctx.viralScore) !== 'number') return null;
+    var sc = Math.round(ctx.viralScore);
+    return {
+      id: 'viral',
+      label: '1M readiness',
+      pass: sc >= min,
+      detail: sc >= min ? (sc + '/100 (target ' + min + '+)') : (sc + '/100 (needs ' + min + '+ before auto-post)')
+    };
+  }
+
+  /* Check one video against the five gates (plus optional viral readiness gate).
+     ctx = { now: Date, paused: boolean, videos: [all videos], maxPerDay?, minViralScore?, viralScore? } */
   function evaluate(video, ctx) {
     var now = ctx.now || new Date();
     if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
     if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
+    if (video.status === 'scheduled') return { ready: false, final: 'scheduled', gates: [], blockers: [] };
 
     var gates = [];
     if (!isComplete(video)) {
@@ -131,10 +163,11 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
-    var used = postedToday(ctx.videos, now);
+    var limit = maxPerDayOf(ctx);
+    var used = usedOnDay(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
@@ -142,9 +175,60 @@
       id: 'running', label: 'Factory running', pass: !ctx.paused,
       detail: ctx.paused ? 'Paused' : 'Running'
     });
+    var vg = viralGate(ctx);
+    if (vg) gates.push(vg);
 
     var blockers = gates.filter(function (g) { return !g.pass; });
     return { ready: blockers.length === 0, gates: gates, blockers: blockers, nextSlot: tg.next || null };
+  }
+
+  /* Check whether an approved video can be uploaded right now using native YouTube publishAt scheduling. */
+  function evaluateForSchedule(video, ctx) {
+    var now = ctx.now || new Date();
+    if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
+    if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
+    if (video.status === 'scheduled') return { ready: false, final: 'scheduled', gates: [], blockers: [] };
+
+    var gates = [];
+    if (!isComplete(video)) {
+      gates.push({ id: 'complete', label: 'Video, title and caption', pass: false, detail: 'Something is missing' });
+    }
+    var hasOk = video.ok === 'yes';
+    var same = hasOk && video.okMark === fingerprint(video);
+    gates.push({ id: 'ok', label: 'Your OK', pass: hasOk, detail: hasOk ? 'Given' : 'Not given yet' });
+    gates.push({
+      id: 'same', label: 'Same file and caption', pass: same,
+      detail: same ? 'Unchanged since your OK'
+        : hasOk ? 'Changed after your OK. Approve again.'
+        : 'Needs your OK first'
+    });
+
+    var at = video.scheduledAt ? new Date(video.scheduledAt) : null;
+    var limit = maxPerDayOf(ctx);
+    var dayDate = (at && !isNaN(at.getTime())) ? at : now;
+    var used = usedOnDay(ctx.videos, dayDate);
+    gates.push({
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' posts planned ' + dayWord(dayDate, now)
+    });
+
+    var futureOk = !!(at && !isNaN(at.getTime()) && at.getTime() - now.getTime() >= 5 * 60000 && !isQuietHour(at));
+    gates.push({
+      id: 'time', label: 'Scheduled slot', pass: futureOk,
+      detail: !at || isNaN(at.getTime()) ? 'No time set'
+        : isQuietHour(at) ? 'Slot falls inside quiet hours'
+        : at.getTime() - now.getTime() < 5 * 60000 ? 'Slot is not 5+ min ahead'
+        : 'Queues on YouTube for ' + dayWord(at, now) + ' at ' + clock(at)
+    });
+    gates.push({
+      id: 'running', label: 'Factory running', pass: !ctx.paused,
+      detail: ctx.paused ? 'Paused' : 'Running'
+    });
+    var vg = viralGate(ctx);
+    if (vg) gates.push(vg);
+
+    var blockers = gates.filter(function (g) { return !g.pass; });
+    return { ready: blockers.length === 0, gates: gates, blockers: blockers, publishAt: futureOk ? at.toISOString() : null };
   }
 
   /* If a slot was missed or fell in quiet hours, move it to the next slot.
@@ -220,7 +304,8 @@
   return {
     MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    maxPerDayOf: maxPerDayOf, postedToday: postedToday, scheduledOnDay: scheduledOnDay, usedOnDay: usedOnDay,
+    nextSlot: nextSlot, evaluate: evaluate, evaluateForSchedule: evaluateForSchedule, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };
