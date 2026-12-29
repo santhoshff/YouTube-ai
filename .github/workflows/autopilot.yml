@@ -1,0 +1,29 @@
+name: Autopilot Scheduler
+
+on:
+  schedule:
+    # Runs every 30 minutes (free on GitHub Actions; Vercel Hobby only runs once/day).
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Reelworks /api/cron
+        env:
+          REELWORKS_URL: ${{ secrets.REELWORKS_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$REELWORKS_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Skipping: set REELWORKS_URL and CRON_SECRET repository secrets to enable the 30-minute scheduler."
+            exit 0
+          fi
+          URL="${REELWORKS_URL%/}/api/cron"
+          BODY=$(curl -sS --max-time 55 -w "\n%{http_code}" -X POST -H "Authorization: Bearer $CRON_SECRET" "$URL")
+          CODE=$(echo "$BODY" | tail -n1)
+          echo "$BODY" | head -n -1
+          if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            echo "Cron endpoint returned HTTP $CODE"
+            exit 1
+          fi
