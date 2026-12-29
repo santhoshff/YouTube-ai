@@ -72,13 +72,24 @@
     return h >= QUIET_START || h < QUIET_END;
   }
 
-  function postedToday(videos, now) {
-    var key = dayKey(now);
+  function postedOnDay(videos, targetDate) {
+    var key = dayKey(targetDate);
     var n = 0;
     (videos || []).forEach(function (v) {
-      if (v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
+      var ref = v.publishAt || v.postedAt;
+      if (ref && dayKey(new Date(ref)) === key) n++;
     });
     return n;
+  }
+
+  function postedToday(videos, now) {
+    return postedOnDay(videos, now);
+  }
+
+  function limitOf(ctx) {
+    var raw = ctx && Number(ctx.maxPerDay);
+    if (Number.isFinite(raw) && raw >= 1) return Math.min(10, Math.floor(raw));
+    return MAX_PER_DAY;
   }
 
   /* The next time this video's slot (same hour and minute) comes round,
@@ -112,7 +123,7 @@
   }
 
   /* Check one video against the five gates.
-     ctx = { now: Date, paused: boolean, videos: [all videos] } */
+     ctx = { now: Date, paused: boolean, videos: [all videos], maxPerDay?: number } */
   function evaluate(video, ctx) {
     var now = ctx.now || new Date();
     if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
@@ -131,10 +142,11 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
+    var limit = limitOf(ctx);
     var used = postedToday(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
@@ -220,7 +232,7 @@
   return {
     MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    postedOnDay: postedOnDay, postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };

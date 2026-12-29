@@ -246,15 +246,17 @@ const research = {
 const script = {
   temperature: 0.8,
   system:
-    'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
+    'You write high-retention YouTube video scripts built to hold viewers past 30 seconds and drive replays/shares. Use only facts that are in the source text you are given. ' +
     'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the creator voice if given. ' +
-    'No channel intro, no "welcome back", no subscribe pitch in the opening. ' +
+    'No channel intro, no "welcome back", no subscribe pitch in the opening. Open with a pattern interrupt and deliver value fast. ' +
     'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
     'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
-    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
+    'Mark visual beats with [ON SCREEN: ...] when helpful, and end cleanly (for Shorts, set up a seamless loop back to the first line). "caption" is under 300 characters.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isLong = input.format === 'long';
+    return 'Format: ' + (isLong ? 'Long-form horizontal YouTube video (16:9, 250 to 500 words, clear payoff and mini re-hooks every ~60 words)' : 'YouTube Short vertical video (9:16, 90 to 170 words, loop-friendly ending)') + '\n' +
+      'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
@@ -267,7 +269,8 @@ const script = {
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    const maxWords = input && input.format === 'long' ? 600 : 170;
+    if (words < 90 || words > maxWords) errors.push('The script has ' + words + ' words. It needs 90 to ' + maxWords + '.');
     const caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
@@ -376,8 +379,8 @@ const shorts = {
   temperature: 0.7,
   system:
     'You find self-contained vertical YouTube Shorts inside a longer video script or transcript. ' +
-    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, a visual note [ON SCREEN: ...], and a 1 to 3 word thumbnail text. ' +
-    'Answer with JSON only: {"shorts":[{"hook":string,"script":string,"thumbText":string}]}. Give 1 to 3 Shorts.',
+    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, a visual note [ON SCREEN: ...], a 1 to 3 word thumbnail text, a catchy title under 60 characters, and an optional loopLine connecting the ending back to the hook. ' +
+    'Answer with JSON only: {"shorts":[{"title":string,"hook":string,"script":string,"thumbText":string,"loopLine":string}]}. Give 1 to 3 Shorts.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
@@ -391,11 +394,16 @@ const shorts = {
       const hook = String((item && item.hook) || '').trim();
       const body = String((item && item.script) || '').trim();
       const thumbText = String((item && item.thumbText) || '').trim().slice(0, 40);
+      const shortTitle = String((item && item.title) || '').trim().slice(0, 70);
+      const loopLine = String((item && item.loopLine) || '').trim().slice(0, 200);
       if (!hook) errors.push('Short ' + (i + 1) + ' needs a hook.');
       if (wordCount(hook) > 12) errors.push('Short ' + (i + 1) + ' hook has more than 12 words.');
       if (wordCount(body) < 15) errors.push('Short ' + (i + 1) + ' script is too short.');
       if (!thumbText) errors.push('Short ' + (i + 1) + ' needs thumbText.');
-      return { hook, script: body, thumbText, hookScore: ytTools.scoreHook(hook) };
+      const out = { hook, script: body, thumbText, hookScore: ytTools.scoreHook(hook) };
+      if (shortTitle) out.title = shortTitle;
+      if (loopLine) out.loopLine = loopLine;
+      return out;
     });
     if (errors.length) return { ok: false, errors };
     return { ok: true, value: { shorts: items } };
@@ -445,12 +453,13 @@ const AGENTS = { research, script, title, seo, shorts };
 
 function makeApi(options) {
   const base = Object.assign({ apiKey: process.env.GEMINI_API_KEY }, options);
+  const call = (def, input, extra) => runAgent(def, input, extra ? Object.assign({}, base, extra) : base);
   return {
-    research: input => runAgent(research, input, base),
-    script: input => runAgent(script, input, base),
-    title: input => runAgent(title, input, base),
-    seo: input => runAgent(seo, input, base),
-    shorts: input => runAgent(shorts, input, base)
+    research: (input, extra) => call(research, input, extra),
+    script: (input, extra) => call(script, input, extra),
+    title: (input, extra) => call(title, input, extra),
+    seo: (input, extra) => call(seo, input, extra),
+    shorts: (input, extra) => call(shorts, input, extra)
   };
 }
 
