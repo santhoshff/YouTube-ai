@@ -107,5 +107,39 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+test('isSharePageUrl flags Drive/Dropbox/YouTube pages and accepts direct CDN mp4 URLs', () => {
+  assert.strictEqual(T.isSharePageUrl('https://drive.google.com/file/d/abc123/view'), true);
+  assert.strictEqual(T.isSharePageUrl('https://www.dropbox.com/s/xyz/video.mp4?dl=0'), true);
+  assert.strictEqual(T.isSharePageUrl('https://www.dropbox.com/s/xyz/video.mp4?dl=1'), false);
+  assert.strictEqual(T.isSharePageUrl('https://cdn.example.com/shorts/ep1.mp4'), false);
+});
+
+test('checkReadiness scores viral-ready Short high and flags missing pieces', () => {
+  const ready = T.checkReadiness({
+    format: 'short',
+    title: 'I replaced 3 paid editors with 1 free AI tool',
+    thumbText: 'ZERO COST',
+    hooks: ['97% of creators waste 5 hours editing Shorts.'],
+    script: '97% of creators waste 5 hours editing Shorts. Here is the free workflow.',
+    description: 'Learn how to replace 3 paid editors with one free AI workflow for fast YouTube Shorts.\n\n#Shorts',
+    tags: ['shorts', 'ai video', 'editing tools'],
+    file: 'https://cdn.example.com/short1.mp4'
+  });
+  assert.strictEqual(ready.format, 'short');
+  assert.ok(ready.score >= 80, 'expected >= 80, got ' + ready.score);
+  assert.strictEqual(ready.band, 'VIRAL-READY');
+
+  const weak = T.checkReadiness({
+    format: 'video',
+    title: 'Update',
+    script: 'It grew 400%. [CHECK]',
+    file: 'https://drive.google.com/file/d/abc/view'
+  });
+  assert.strictEqual(weak.band, 'NEEDS WORK');
+  assert.ok(weak.score < 50);
+  assert.ok(weak.fixes.some(f => /\[CHECK\]/.test(f)));
+  assert.ok(weak.fixes.some(f => /share page/i.test(f)));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

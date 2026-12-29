@@ -716,6 +716,144 @@
     };
   }
 
+  /* ---------- 7. 1M-View Packaging Readiness Score ---------- */
+
+  function normalizeFormat(fmt) {
+    return String(fmt || '').toLowerCase() === 'short' ? 'short' : 'video';
+  }
+
+  function isSharePageUrl(link) {
+    var s = String(link || '').trim().toLowerCase();
+    if (!s) return false;
+    return /drive\.google\.com\/(?:file\/d\/|open\?|drive\/)/.test(s) ||
+           /dropbox\.com\/s\/(?![^#?]*[?&]dl=1)/.test(s) ||
+           /youtu\.be\/|youtube\.com\/(?:watch|shorts)/.test(s);
+  }
+
+  function hasShortsTag(video) {
+    var hay = [video.title || '', video.description || '', video.caption || '', (video.tags || []).join(' ')].join(' ').toLowerCase();
+    return /#shorts\b|\bshorts\b/.test(hay);
+  }
+
+  function hasChapters(desc) {
+    var lines = String(desc || '').match(/(?:^|\n)\s*0:00\b/g);
+    var ts = String(desc || '').match(/(?:^|\n)\s*\d{1,2}:\d{2}\b/g);
+    return !!(lines && ts && ts.length >= 3);
+  }
+
+  /* Deterministic 0-100 packaging readiness score for chasing 1M+ views.
+     Checks hook strength (25), title+thumbnail pairing (25), SEO & format metadata (20),
+     fact-check cleanliness (15), and direct media/thumbnail readiness (15). */
+  function checkReadiness(video) {
+    var v = video || {};
+    var format = normalizeFormat(v.format);
+    var checks = [];
+    var fixes = [];
+    var total = 0;
+
+    // 1. Hook strength (25 pts)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length) {
+      bestHook = v.hookScores.slice().sort(function (a, b) { return (b.verdict || 0) - (a.verdict || 0); })[0];
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (String(v.script || '').trim()) {
+      var firstLine = String(v.script).trim().split(/(?<=[.!?])\s+/)[0];
+      bestHook = scoreHook(firstLine);
+    }
+    var hookPts = bestHook ? Math.round((Math.min(100, bestHook.verdict || 0) / 100) * 25) : 0;
+    var hookOk = hookPts >= 16;
+    checks.push({
+      id: 'hook', label: 'Hook strength', points: hookPts, max: 25, ok: hookOk,
+      detail: bestHook ? bestHook.band + ' (' + bestHook.verdict + '/100, ' + bestHook.formula + ')' : 'No hook or script yet'
+    });
+    if (!hookOk) fixes.push(bestHook && bestHook.fix ? 'Strengthen hook: ' + bestHook.fix : 'Add a tight opening hook (12 words or fewer, specific stakes).');
+    total += hookPts;
+
+    // 2. Title + thumbnail pairing (25 pts)
+    var titleRes = String(v.title || '').trim() ? checkTitle(v.title, v.thumbText || '') : null;
+    var titlePts = titleRes ? Math.round((Math.min(100, titleRes.score || 0) / 100) * 25) : 0;
+    var titleOk = titlePts >= 18;
+    checks.push({
+      id: 'title', label: 'Title + thumbnail pairing', points: titlePts, max: 25, ok: titleOk,
+      detail: titleRes ? titleRes.score + '/100 (' + titleRes.chars + ' chars)' : 'No title yet'
+    });
+    if (!titleOk) {
+      if (titleRes && titleRes.issues && titleRes.issues.length) fixes.push('Title/thumb: ' + titleRes.issues[0].message);
+      else fixes.push('Write a punchy title under 60 chars and a 1-3 word non-duplicate thumbnail text.');
+    }
+    total += titlePts;
+
+    // 3. SEO & format metadata (20 pts)
+    var desc = String(v.description || v.caption || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var seoPts = 0;
+    if (desc.length >= 80) seoPts += 8;
+    else if (desc.length >= 25) seoPts += 4;
+    if (tags.length >= 3) seoPts += 6;
+    else if (tags.length >= 1) seoPts += 3;
+    if (format === 'short') {
+      if (hasShortsTag(v)) seoPts += 6;
+      else fixes.push('Add #Shorts to description and "shorts" tag for Shorts feed classification.');
+    } else {
+      if (hasChapters(desc)) seoPts += 6;
+      else if (desc.length >= 200) seoPts += 3;
+      else fixes.push('Add 3+ timestamp chapters starting at 0:00 in the long-form description.');
+    }
+    if (desc.length < 80) fixes.push('Write a search-first description (first 2 lines carry the viewer query).');
+    if (tags.length < 3) fixes.push('Add 3 to 15 disambiguating tags.');
+    var seoOk = seoPts >= 14;
+    checks.push({
+      id: 'seo', label: format === 'short' ? 'SEO & #Shorts signal' : 'SEO & chapters', points: seoPts, max: 20, ok: seoOk,
+      detail: desc.length + ' char desc, ' + tags.length + ' tags' + (format === 'short' ? (hasShortsTag(v) ? ', #Shorts ready' : ', missing #Shorts') : (hasChapters(desc) ? ', chapters ready' : ', no chapters'))
+    });
+    total += seoPts;
+
+    // 4. Fact-check cleanliness (15 pts)
+    var checkCount = (String(v.script || '').match(/\[CHECK\]/g) || []).length;
+    var factPts = v.script ? (checkCount === 0 ? 15 : 0) : 5;
+    var factOk = checkCount === 0 && !!v.script;
+    checks.push({
+      id: 'facts', label: 'Claims verified', points: factPts, max: 15, ok: factOk,
+      detail: !v.script ? 'No script text yet' : checkCount === 0 ? 'No unresolved [CHECK] flags' : checkCount + ' unresolved [CHECK] marker(s)'
+    });
+    if (checkCount > 0) fixes.push('Verify or remove ' + checkCount + ' [CHECK] number(s) in the script.');
+    total += factPts;
+
+    // 5. Direct media & thumbnail readiness (15 pts)
+    var file = String(v.file || '').trim();
+    var isHttps = /^https:\/\//i.test(file);
+    var isPage = isSharePageUrl(file);
+    var mediaPts = 0;
+    if (isHttps && !isPage) mediaPts += format === 'short' ? 15 : 10;
+    else if (isHttps && isPage) mediaPts += 4;
+    if (format === 'video' && /^https:\/\//i.test(String(v.thumbnailUrl || '').trim())) mediaPts += 5;
+    var mediaOk = isHttps && !isPage && (format === 'short' || mediaPts >= 10);
+    checks.push({
+      id: 'media', label: 'Direct media link', points: mediaPts, max: 15, ok: mediaOk,
+      detail: !file ? 'No video URL attached yet'
+        : isPage ? 'Share page link detected — needs a direct .mp4 URL'
+        : !isHttps ? 'Link must start with https://'
+        : (format === 'video' && !v.thumbnailUrl ? 'Direct video ready (add thumbnailUrl for +5)' : 'Direct https media ready')
+    });
+    if (!file) fixes.push('Attach a direct https:// .mp4 video download link.');
+    else if (isPage) fixes.push('Replace the share page link with a direct .mp4 download link (e.g. R2/S3/CDN).');
+    else if (!isHttps) fixes.push('Use an https:// URL for the video file.');
+    else if (format === 'video' && !v.thumbnailUrl) fixes.push('Add a custom JPEG/PNG thumbnail URL for stronger CTR on long-form videos.');
+    total += mediaPts;
+
+    var band = total >= 80 ? 'VIRAL-READY' : total >= 60 ? 'GOOD' : 'NEEDS WORK';
+    var critical = fixes.filter(function (f) { return /\[CHECK\]|share page|direct \.mp4|https:\/\//i.test(f); });
+    var rest = fixes.filter(function (f) { return critical.indexOf(f) < 0; });
+    return {
+      score: Math.min(100, total),
+      band: band,
+      format: format,
+      checks: checks,
+      fixes: critical.concat(rest).slice(0, 6)
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -726,6 +864,9 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    normalizeFormat: normalizeFormat,
+    isSharePageUrl: isSharePageUrl,
+    checkReadiness: checkReadiness
   };
 });

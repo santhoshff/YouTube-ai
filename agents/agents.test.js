@@ -333,6 +333,45 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
 
+  console.log('Format-aware agents & 1M-view insights');
+  await test('script agent accepts long-form video scripts (220-900 words)', async () => {
+    const longBody = Object.assign(goodScript(), { script: words(260) });
+    const r = await A.makeApi(opts([longBody])).script({ topic: 'AI tools', format: 'video', sourceText: SOURCE_TEXT });
+    assert.ok(r.ok);
+    const shortRejected = await A.makeApi(opts([Object.assign(goodScript(), { script: words(110) }), Object.assign(goodScript(), { script: words(110) })]))
+      .script({ topic: 'AI tools', format: 'video', sourceText: SOURCE_TEXT });
+    assert.strictEqual(shortRejected.ok, false);
+  });
+  await test('seo agent auto-adds #Shorts and shorts tag for format=short', async () => {
+    const r = await A.makeApi(opts([{
+      description: 'Learn free AI captions fast on Android.',
+      tags: ['free captions', 'ai video', 'android'],
+      queries: ['free ai captions', 'captions android', 'ai video']
+    }])).seo({ title: 'Free AI captions', format: 'short', script: words(40) });
+    assert.ok(r.ok);
+    assert.ok(/#Shorts/i.test(r.value.description));
+    assert.ok(r.value.tags.includes('shorts'));
+  });
+  await test('computeInsights reports byFormat, bestFormula, milestones, and goalProgress', () => {
+    const data = [
+      { id: 1, kind: 'tools', format: 'short', hookFormula: 'The Statistic', views: 200000, postedAt: new Date(2026, 11, 1, 19).toISOString() },
+      { id: 2, kind: 'tools', format: 'short', hookFormula: 'The Statistic', views: 150000, postedAt: new Date(2026, 11, 2, 19).toISOString() },
+      { id: 3, kind: 'news', format: 'video', hookFormula: 'The List', views: 5000, postedAt: new Date(2026, 11, 3, 17).toISOString() }
+    ];
+    const r = A.computeInsights(data);
+    assert.strictEqual(r.ready, true);
+    assert.strictEqual(r.totalViews, 355000);
+    assert.strictEqual(r.bestViews, 200000);
+    assert.strictEqual(r.goalProgress, 20);
+    assert.strictEqual(r.milestones.k100, 2);
+    assert.strictEqual(r.milestones.m1, 0);
+    assert.strictEqual(r.byFormat.short.count, 2);
+    assert.strictEqual(r.byFormat.video.count, 1);
+    assert.strictEqual(r.bestFormula.formula, 'The Statistic');
+    const txt = A.formatLesson(data.map(x => Object.assign({ status: 'posted' }, x)));
+    assert.ok(/Shorts average/.test(txt) && /The Statistic/.test(txt));
+  });
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();
