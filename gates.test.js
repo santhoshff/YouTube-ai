@@ -284,6 +284,20 @@ test('a null command changes nothing', function () {
   assert.strictEqual(r.ok, false);
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
+test('a scheduled video is never marked ready to post again', function () {
+  var v = G.approve(video({ status: 'scheduled', publishAt: at(19, 0).toISOString() }), at(10, 0));
+  var e = G.evaluate(v, ctx(at(19, 5), { videos: [v] }));
+  assert.strictEqual(e.ready, false);
+  assert.strictEqual(e.final, 'scheduled');
+});
+test('evaluate honors optional format-scoped maxPerDay and usedToday', function () {
+  var v = G.approve(video({ format: 'short' }), at(10, 0));
+  var ok = G.evaluate(v, ctx(at(19, 5), { videos: [v], format: 'short', usedToday: 2, maxPerDay: 3 }));
+  assert.strictEqual(ok.ready, true);
+  assert.ok(/2 of 3 Shorts/.test(ok.gates.filter(function (g) { return g.id === 'limit'; })[0].detail));
+  var blocked = G.evaluate(v, ctx(at(19, 5), { videos: [v], format: 'short', usedToday: 3, maxPerDay: 3 }));
+  assert.strictEqual(blocked.ready, false);
+});
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

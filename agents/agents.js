@@ -255,6 +255,7 @@ const script = {
     '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
+      (input.format === 'short' ? 'Format: YouTube Short (vertical 9:16, tight 20-55s payoff, open on a self-contained hook, loop the final line back to the first).\n' : 'Format: YouTube Video.\n') +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
@@ -436,7 +437,18 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+  const byFormat = { video: { count: 0, views: 0 }, short: { count: 0, views: 0 } };
+  let millionHitters = 0;
+  rows.forEach(r => {
+    const f = r.format === 'short' ? 'short' : 'video';
+    byFormat[f].count += 1;
+    byFormat[f].views += r.views;
+    if (r.views >= 1000000) millionHitters += 1;
+  });
+  Object.keys(byFormat).forEach(f => {
+    byFormat[f].average = byFormat[f].count ? byFormat[f].views / byFormat[f].count : 0;
+  });
+  return { ready: true, average: avg, rows, lesson, bestHour, byFormat, millionHitters };
 }
 
 /* ---------- the whole thing, one call each ---------- */

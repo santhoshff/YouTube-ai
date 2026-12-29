@@ -332,6 +332,19 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('script prompt includes YouTube Short guidance and insights tracks byFormat and 1M hitters', async () => {
+    const promptTxt = A.AGENTS.script.prompt({ topic: 'Fast clip', format: 'short', sourceText: 'Source line.' });
+    assert.ok(/YouTube Short/.test(promptTxt));
+    const ins = A.computeInsights([
+      { id: 1, kind: 'short', format: 'short', views: 1200000, postedAt: '2026-12-10T10:00:00Z' },
+      { id: 2, kind: 'short', format: 'short', views: 200000, postedAt: '2026-12-11T10:00:00Z' },
+      { id: 3, kind: 'general', format: 'video', views: 100000, postedAt: '2026-12-12T10:00:00Z' }
+    ]);
+    assert.strictEqual(ins.millionHitters, 1);
+    assert.strictEqual(ins.byFormat.short.count, 2);
+    assert.strictEqual(ins.byFormat.short.average, 700000);
+    assert.strictEqual(ins.byFormat.video.count, 1);
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
