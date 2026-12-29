@@ -1,0 +1,31 @@
+name: Autopilot Scheduler
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Reelworks Autopilot tick
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          REELWORKS_URL: ${{ secrets.REELWORKS_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET repository secret is not set yet; skipping autopilot tick."
+            exit 0
+          fi
+          TARGET="${REELWORKS_URL:-https://reelworks-teal.vercel.app}"
+          TARGET="${TARGET%/}"
+          STATUS=$(curl -sS -o /tmp/cron_out.json -w "%{http_code}" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$TARGET/api/cron")
+          echo "HTTP $STATUS"
+          if [ "$STATUS" -ne 200 ]; then
+            echo "Autopilot endpoint returned HTTP $STATUS"
+            exit 1
+          fi
+          node -e "const b = JSON.parse(require('fs').readFileSync('/tmp/cron_out.json','utf8')); console.log(b.message || 'ok');"

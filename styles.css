@@ -491,4 +491,25 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- shorts, scheduling & 1M target ---------- */
+.edit select {
+  width: 100%; min-width: 0; min-height: 48px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font: inherit; color: inherit;
+}
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.chip.fmt-short { background: var(--ink); color: var(--bg); }
+.chip.fmt-video { background: var(--soft); color: var(--ink); border: 1px solid var(--line); }
+.readiness { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--soft); display: grid; gap: 6px; }
+.readiness-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
+.readiness .fixes { display: grid; gap: 3px; font-size: 12.5px; color: var(--ink-2); padding-left: 16px; list-style: disc; }
+.bar.go i { background: var(--go-lamp); }
+.bar.hold i { background: var(--hold-lamp); }
+.bar.stop i { background: var(--stop-lamp); }
+.goal-list { display: grid; gap: 12px; margin-top: 12px; }
+.goal-row { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.goal-row:first-child { border-top: 0; padding-top: 0; }
+.goal-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.goal-top a { color: var(--focus); font-weight: 650; text-decoration: none; }
+.goal-top a:hover { text-decoration: underline; }
+.goal-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.inline-link { color: var(--focus); text-underline-offset: 2px; font-size: 13.5px; font-weight: 600; }

@@ -254,7 +254,9 @@ const script = {
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
     '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
+    const isShort = String(input.format || '').toLowerCase() === 'short';
     return 'Topic: ' + input.topic + '\n' +
+      'Format: ' + (isShort ? 'YouTube Short (9:16 vertical, 30-55 seconds, 75-140 words, end on a line that loops back to the hook)' : 'YouTube video (90-170 words)') + '\n' +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
@@ -262,12 +264,14 @@ const script = {
   },
   validate(raw, input) {
     const errors = [];
+    const isShort = String((input && input.format) || '').toLowerCase() === 'short';
+    const minWords = isShort ? 75 : 90;
     const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
     if (hooks.length < 3 || hooks.length > 5) errors.push('Give 3 to 5 hooks.');
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
+    if (words < minWords || words > 170) errors.push('The script has ' + words + ' words. It needs ' + minWords + ' to 170.');
     const caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
@@ -339,7 +343,9 @@ const seo = {
     'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
     '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
   prompt(input) {
+    const isShort = String(input.format || '').toLowerCase() === 'short';
     return 'Title: ' + input.title + '\n' +
+      'Format: ' + (isShort ? 'YouTube Short (include #Shorts naturally in the description and Shorts tags)' : 'YouTube long-form video') + '\n' +
       formatVoice(input.voice) +
       (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
       (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
