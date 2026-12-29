@@ -107,5 +107,40 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('1M-View Viral Readiness & Progress');
+test('viralProgress tracks views toward 1,000,000', () => {
+  const p = T.viralProgress(250000, 1000000);
+  assert.strictEqual(p.pct, 25);
+  assert.strictEqual(p.remaining, 750000);
+  assert.strictEqual(p.reached, false);
+  assert.strictEqual(T.viralProgress(1200000, 1000000).reached, true);
+});
+test('scoreViralReadiness rewards viral-ready Short and flags missing checks on weak draft', () => {
+  const strong = T.scoreViralReadiness({
+    format: 'short',
+    title: '7 AI tools saving you 5 hours',
+    thumbText: 'ZERO COST',
+    hooks: ['If you waste 5 hours editing, stop before you quit'],
+    script: '[ON SCREEN: timer] ' + 'word '.repeat(55),
+    description: 'Save 5 hours with these 7 free AI tools for editing YouTube videos faster every week. #Shorts',
+    tags: ['Shorts', 'ai tools', 'video editing', 'capcut', 'subtitles', 'youtube', 'creators', 'free ai'],
+    pinnedComment: 'Which tool are you trying first?',
+    thumbnail: 'Vertical high contrast close-up',
+    file: 'https://cdn.example.com/short.mp4',
+    scheduledAt: new Date(2026, 11, 20, 20, 0).toISOString()
+  });
+  const weak = T.scoreViralReadiness({
+    format: 'short',
+    title: 'AMAZING ULTIMATE VIDEO',
+    script: 'Hey guys welcome back today [CHECK]',
+    file: 'local.mp4'
+  });
+  assert.ok(strong.score >= 80, 'got ' + strong.score);
+  assert.strictEqual(strong.band, 'VIRAL-READY');
+  assert.ok(weak.score < 55, 'got ' + weak.score);
+  assert.strictEqual(weak.band, 'NEEDS WORK');
+  assert.ok(weak.topFix.length > 0);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

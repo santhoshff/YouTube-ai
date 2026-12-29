@@ -195,13 +195,15 @@ function scoreTopic(stories, sites, recent) {
 const research = {
   temperature: 0.4,
   system:
-    'You are the research agent for a YouTube channel. You choose video topics only from the sources you are given. ' +
+    'You are the research agent for a YouTube channel targeting breakout reach. You choose video topics only from the sources you are given. ' +
     'You never invent a source or a link. Cite sources by copying their url exactly. ' +
+    'Prefer high-curiosity, high-stakes, broad-appeal stories that can work as both a long video and vertical Shorts. ' +
     'Answer with JSON only: {"topics":[{"title":string,"why":string,"urls":[string]}]}. ' +
     'Give at most 5 topics. "title" is a plain video idea under 80 characters. "why" is one sentence on why viewers care. ' +
     '"urls" lists every given source that supports the topic. Skip topics the channel already covered.',
   prompt(input) {
     return 'Channel niche: ' + input.niche + '\n' +
+      (input.lesson ? 'Channel performance lesson (double down on what works): ' + input.lesson + '\n' : '') +
       'Already covered: ' + JSON.stringify(input.covered || []) + '\n' +
       'Sources you may use (copy urls exactly):\n' + JSON.stringify(input.sources, null, 1);
   },
@@ -246,32 +248,40 @@ const research = {
 const script = {
   temperature: 0.8,
   system:
-    'You write short vertical video scripts for a YouTube channel. Use only facts that are in the source text you are given. ' +
+    'You write high-retention YouTube scripts designed to hold viewers past 30 seconds and drive rewatches. Use only facts that are in the source text you are given. ' +
     'Never add a number, date, name or claim that is not in the source. Write in plain spoken English, short sentences, in the creator voice if given. ' +
-    'No channel intro, no "welcome back", no subscribe pitch in the opening. ' +
+    'No channel intro, no "welcome back", no "hey guys", no subscribe pitch in the opening. ' +
     'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
     'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
-    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
+    '"script" marks visual beats with [ON SCREEN: ...] every ~5 seconds so viewers keep watching, and works after any of the hooks. ' +
+    'For a Short (20-55s vertical), write 40 to 130 words and end with a seamless loop line that feeds back into the opening hook. ' +
+    'For a regular video, write 90 to 170 words. "caption" is under 300 characters.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isShort = String(input.format || '').toLowerCase() === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (vertical 9:16, 40-130 words, fast loop ending, include #Shorts in caption)' : 'YouTube Video (90-170 words, crisp retention beats)') + '\n' +
+      'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
       (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       (input.examples && input.examples.length ? 'Example scripts in the right voice:\n' + input.examples.join('\n---\n') + '\n' : '') +
       'Source text (the only facts you may use):\n' + input.sourceText;
   },
   validate(raw, input) {
+    const isShort = String(input && input.format || '').toLowerCase() === 'short';
+    const minW = isShort ? 40 : 90;
+    const maxW = isShort ? 130 : 170;
     const errors = [];
     const hooks = Array.isArray(raw && raw.hooks) ? raw.hooks.map(h => String(h).trim()).filter(Boolean) : [];
     if (hooks.length < 3 || hooks.length > 5) errors.push('Give 3 to 5 hooks.');
     hooks.forEach((h, i) => { if (wordCount(h) > 12) errors.push('Hook ' + (i + 1) + ' has more than 12 words.'); });
     const body = String((raw && raw.script) || '').trim();
     const words = wordCount(body);
-    if (words < 90 || words > 170) errors.push('The script has ' + words + ' words. It needs 90 to 170.');
-    const caption = String((raw && raw.caption) || '').trim();
+    if (words < minW || words > maxW) errors.push('The script has ' + words + ' words. It needs ' + minW + ' to ' + maxW + '.');
+    let caption = String((raw && raw.caption) || '').trim();
     if (!caption) errors.push('The caption is empty.');
     if (caption.length > 300) errors.push('The caption is longer than 300 characters.');
     if (errors.length) return { ok: false, errors };
+    if (isShort && !/#shorts\b/i.test(caption) && caption.length <= 292) caption += ' #Shorts';
 
     const known = new Set(numbersIn(input.sourceText));
     const flagged = [];
@@ -282,9 +292,10 @@ const script = {
     }).join(' ');
     const hookScores = ytTools.scoreHooks(hooks);
     const rankedHooks = hookScores.map(h => h.hook);
+    const hookFormula = hookScores[0] ? hookScores[0].formula : 'Unclassified';
     return {
       ok: true,
-      value: { hooks: rankedHooks, hookScores, script: checked, caption, flagged, needsCheck: flagged.length > 0 }
+      value: { hooks: rankedHooks, hookScores, hookFormula, script: checked, caption, flagged, needsCheck: flagged.length > 0 }
     };
   }
 };
@@ -294,13 +305,16 @@ const script = {
 const title = {
   temperature: 0.8,
   system:
-    'You write YouTube titles and a thumbnail pairing as one unit. The thumbnail text must NOT repeat words from the title (different words, same promise), and must be 3 words or fewer. ' +
-    'Prefer a concrete number, name, or date over vague adjectives. Aim for 60 characters or fewer (and keep the main subject inside the first 40 characters for mobile feeds). ' +
+    'You write high-CTR YouTube titles and a thumbnail pairing as one unit. The thumbnail text must NOT repeat words from the title (different words, same promise), and must be 3 words or fewer. ' +
+    'Prefer a concrete number, name, or date over vague adjectives. Aim for 55 characters or fewer (and keep the main subject inside the first 40 characters for mobile feeds). ' +
     'Answer with JSON only: {"titles":[string,string,string],"thumbText":string,"thumbnail":string,"description":string}. ' +
     'Each title is 70 characters or fewer. "thumbText" is 1 to 3 words for the thumbnail image. ' +
     '"thumbnail" is one sentence under 200 characters describing the visual, expression, and contrast. "description" is 2 or 3 sentences.',
   prompt(input) {
-    return 'Topic: ' + input.topic + '\n' +
+    const isShort = String(input.format || '').toLowerCase() === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (mobile-first, ultra-punchy under 55 chars)' : 'YouTube Video') + '\n' +
+      'Topic: ' + input.topic + '\n' +
+      (input.lesson ? 'Channel insight: ' + input.lesson + '\n' : '') +
       formatVoice(input.voice) +
       'Script:\n' + input.script;
   },
@@ -324,7 +338,12 @@ const title = {
     if (!description) errors.push('The description is empty.');
     if (errors.length) return { ok: false, errors };
     const titleChecks = titles.map(t => ytTools.checkTitle(t, thumbText));
-    return { ok: true, value: { titles, thumbText, thumbnail: thumb, description, titleChecks } };
+    let bestIndex = 0;
+    titleChecks.forEach((c, i) => { if (c.score > titleChecks[bestIndex].score) bestIndex = i; });
+    return {
+      ok: true,
+      value: { titles, thumbText, thumbnail: thumb, description, titleChecks, bestIndex, bestScore: titleChecks[bestIndex].score }
+    };
   }
 };
 
@@ -333,21 +352,25 @@ const title = {
 const seo = {
   temperature: 0.5,
   system:
-    'You write search-facing YouTube descriptions, disambiguating tags, and target search queries. ' +
+    'You write search-facing YouTube descriptions, disambiguating tags, target search queries, and an engagement-driving pinned comment. ' +
     'The first 2 lines of the description are the search snippet above "...more" and must carry the exact words viewers search for. ' +
-    'Include chapters if provided. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). ' +
-    'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string]}. ' +
-    '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries.',
+    'Include chapters if provided. Keep tags to 15 or fewer (tool names, spellings, abbreviations people type). For Shorts, include #Shorts in the description. ' +
+    'Answer with JSON only: {"description":string,"tags":[string],"queries":[string,string,string],"pinnedComment":string}. ' +
+    '"description" is under 4500 characters. "tags" has 3 to 15 short strings (each 30 characters or fewer). "queries" has 3 realistic search queries. ' +
+    '"pinnedComment" is one short question (under 200 characters) that invites replies.',
   prompt(input) {
-    return 'Title: ' + input.title + '\n' +
+    const isShort = String(input.format || '').toLowerCase() === 'short';
+    return 'Format: ' + (isShort ? 'YouTube Short (include #Shorts)' : 'YouTube Video') + '\n' +
+      'Title: ' + input.title + '\n' +
       formatVoice(input.voice) +
       (input.chapters ? 'Chapters to include:\n' + input.chapters + '\n' : '') +
       (input.caption ? 'Caption: ' + input.caption + '\n' : '') +
       'Script:\n' + input.script;
   },
   validate(raw, input) {
+    const isShort = String(input && input.format || '').toLowerCase() === 'short';
     const errors = [];
-    const description = String((raw && raw.description) || '').trim();
+    let description = String((raw && raw.description) || '').trim();
     if (!description) errors.push('The description is empty.');
     if (description.length > 5000) errors.push('The description is longer than 5000 characters.');
     const tags = Array.isArray(raw && raw.tags)
@@ -359,6 +382,10 @@ const seo = {
       : [];
     if (queries.length !== 3) errors.push('Give exactly 3 target search queries.');
     if (errors.length) return { ok: false, errors };
+    if (isShort && !/#shorts\b/i.test(String(input.title || '') + ' ' + description)) {
+      description = (description + '\n\n#Shorts').slice(0, 5000);
+    }
+    const pinnedComment = String((raw && raw.pinnedComment) || '').trim().slice(0, 220);
 
     const head = (String(input.title || '') + ' ' + description.split(/\r?\n/).slice(0, 2).join(' ')).toLowerCase();
     const queryChecks = queries.map(q => {
@@ -366,7 +393,7 @@ const seo = {
       const matched = words.length ? words.filter(w => head.includes(w)) : [];
       return { query: q, matched: words.length > 0 && matched.length >= Math.min(2, words.length) };
     });
-    return { ok: true, value: { description, tags, queries, queryChecks } };
+    return { ok: true, value: { description, tags, queries, queryChecks, pinnedComment } };
   }
 };
 
@@ -376,8 +403,9 @@ const shorts = {
   temperature: 0.7,
   system:
     'You find self-contained vertical YouTube Shorts inside a longer video script or transcript. ' +
-    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, a visual note [ON SCREEN: ...], and a 1 to 3 word thumbnail text. ' +
-    'Answer with JSON only: {"shorts":[{"hook":string,"script":string,"thumbText":string}]}. Give 1 to 3 Shorts.',
+    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, ' +
+    'visual notes [ON SCREEN: ...], a 1 to 3 word thumbnail text, a short loopNote explaining how the last line connects back to the opening hook, and a short caption with #Shorts. ' +
+    'Answer with JSON only: {"shorts":[{"hook":string,"script":string,"thumbText":string,"loopNote":string,"caption":string}]}. Give 1 to 3 Shorts.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
@@ -391,11 +419,13 @@ const shorts = {
       const hook = String((item && item.hook) || '').trim();
       const body = String((item && item.script) || '').trim();
       const thumbText = String((item && item.thumbText) || '').trim().slice(0, 40);
+      const loopNote = String((item && item.loopNote) || '').trim().slice(0, 200);
+      const caption = String((item && item.caption) || '').trim().slice(0, 280);
       if (!hook) errors.push('Short ' + (i + 1) + ' needs a hook.');
       if (wordCount(hook) > 12) errors.push('Short ' + (i + 1) + ' hook has more than 12 words.');
       if (wordCount(body) < 15) errors.push('Short ' + (i + 1) + ' script is too short.');
       if (!thumbText) errors.push('Short ' + (i + 1) + ' needs thumbText.');
-      return { hook, script: body, thumbText, hookScore: ytTools.scoreHook(hook) };
+      return { hook, script: body, thumbText, loopNote, caption, hookScore: ytTools.scoreHook(hook) };
     });
     if (errors.length) return { ok: false, errors };
     return { ok: true, value: { shorts: items } };
@@ -404,15 +434,32 @@ const shorts = {
 
 /* ---------- insights (SEO agent's numbers, no model needed) ---------- */
 
-/* videos: [{id, kind, views, postedAt}] with views counted at the same age.
+function medianNum(nums) {
+  if (!nums.length) return 0;
+  const s = nums.slice().sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+/* videos: [{id, kind, format, views, likes, comments, hooks, title, postedAt}] with views counted at the same age.
    Returns each video as a multiple of the channel average, and a lesson only when
    3 or more videos of one kind average 1.5x or more. Best hour needs the last 10 videos. */
 function computeInsights(videos) {
   const list = (videos || []).filter(v => Number.isFinite(v.views) && v.views >= 0);
   if (list.length < 3) return { ready: false, reason: 'Needs at least 3 posted videos.' };
-  const avg = list.reduce((s, v) => s + v.views, 0) / list.length;
+  const totalViews = list.reduce((s, v) => s + v.views, 0);
+  const avg = totalViews / list.length;
   if (avg === 0) return { ready: false, reason: 'No views yet.' };
-  const rows = list.map(v => Object.assign({}, v, { times: v.views / avg }));
+  const med = medianNum(list.map(v => v.views));
+  const rows = list.map(v => {
+    const fmt = String(v.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+    const hookText = (v.hooks && v.hooks[0]) || v.title || '';
+    const formula = v.hookFormula || ytTools.classifyHook(hookText).formula;
+    const engagement = v.views > 0 && (Number.isFinite(v.likes) || Number.isFinite(v.comments))
+      ? ((Number(v.likes) || 0) + (Number(v.comments) || 0)) / v.views
+      : null;
+    return Object.assign({}, v, { format: fmt, formula, engagement, times: v.views / avg, multipleMedian: med > 0 ? v.views / med : 0 });
+  });
 
   const byKind = {};
   rows.forEach(r => { (byKind[r.kind] = byKind[r.kind] || []).push(r.times); });
@@ -425,6 +472,44 @@ function computeInsights(videos) {
   });
   const lesson = best && best.mean >= 1.5 ? best : null;
 
+  const byFormat = { short: { count: 0, views: 0, avg: 0, meanMultiple: 0 }, video: { count: 0, views: 0, avg: 0, meanMultiple: 0 } };
+  const fmtMultiples = { short: [], video: [] };
+  rows.forEach(r => {
+    byFormat[r.format].count++;
+    byFormat[r.format].views += r.views;
+    fmtMultiples[r.format].push(r.times);
+  });
+  ['short', 'video'].forEach(f => {
+    if (byFormat[f].count) {
+      byFormat[f].avg = byFormat[f].views / byFormat[f].count;
+      byFormat[f].meanMultiple = fmtMultiples[f].reduce((s, x) => s + x, 0) / fmtMultiples[f].length;
+    }
+  });
+  let formatLesson = null;
+  if (byFormat.short.count >= 2 && byFormat.video.count >= 2) {
+    const winner = byFormat.short.avg >= byFormat.video.avg ? 'short' : 'video';
+    const loser = winner === 'short' ? 'video' : 'short';
+    if (byFormat[loser].avg > 0 && byFormat[winner].avg / byFormat[loser].avg >= 1.3) {
+      formatLesson = { format: winner, ratio: byFormat[winner].avg / byFormat[loser].avg, avg: byFormat[winner].avg };
+    }
+  }
+
+  const byFormula = {};
+  rows.forEach(r => {
+    if (!r.formula || r.formula === 'Unclassified') return;
+    (byFormula[r.formula] = byFormula[r.formula] || []).push(r.times);
+  });
+  let topFormula = null;
+  Object.keys(byFormula).forEach(f => {
+    const a = byFormula[f];
+    const mean = a.reduce((s, x) => s + x, 0) / a.length;
+    if (a.length >= 2 && (!topFormula || mean > topFormula.mean)) topFormula = { formula: f, mean, count: a.length };
+  });
+
+  const engRows = rows.filter(r => typeof r.engagement === 'number');
+  const avgEngagement = engRows.length ? engRows.reduce((s, r) => s + r.engagement, 0) / engRows.length : null;
+  const outliers = rows.filter(r => r.multipleMedian >= 1.5).sort((a, b) => b.views - a.views).slice(0, 5);
+
   const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
   let bestHour = null;
   if (recent.length >= 10) {
@@ -436,7 +521,19 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+
+  const parts = [];
+  if (lesson) parts.push(lesson.kind + ' videos average ' + lesson.mean.toFixed(1) + 'x views');
+  if (formatLesson) parts.push((formatLesson.format === 'short' ? 'Shorts' : 'Long videos') + ' outperform by ' + formatLesson.ratio.toFixed(1) + 'x');
+  if (topFormula) parts.push('Hook formula "' + topFormula.formula + '" averages ' + topFormula.mean.toFixed(1) + 'x views');
+  if (outliers.length) parts.push('Top video: "' + String(outliers[0].title || '').slice(0, 60) + '" (' + outliers[0].views + ' views)');
+  if (bestHour) parts.push('Best posting hour: ' + bestHour.hour + ':00');
+  const summaryLine = parts.join('. ') + (parts.length ? '.' : '');
+
+  return {
+    ready: true, average: avg, median: med, totalViews, rows, lesson, bestHour,
+    byFormat, formatLesson, topFormula, avgEngagement, outliers, summaryLine
+  };
 }
 
 /* ---------- the whole thing, one call each ---------- */

@@ -716,8 +716,134 @@
     };
   }
 
+  /* ---------- 7. Viral Readiness Audit (1M-View Target Checklist) ---------- */
+
+  var TARGET_VIEWS = 1000000;
+  var PEAK_HOURS = {
+    short: [12, 13, 17, 18, 19, 20, 21],
+    video: [9, 10, 17, 18, 19, 20, 21]
+  };
+  var WEAK_OPENINGS = /^\s*(hey guys|hello everyone|welcome back|what's up|in this video|today i'm going to|don't forget to subscribe)/i;
+
+  function viralProgress(views, target) {
+    var tgt = Number.isFinite(Number(target)) && Number(target) > 0 ? Number(target) : TARGET_VIEWS;
+    var v = Math.max(0, Math.round(Number(views) || 0));
+    var pct = Math.min(100, Math.round((v / tgt) * 10000) / 100);
+    return {
+      views: v,
+      target: tgt,
+      pct: pct,
+      remaining: Math.max(0, tgt - v),
+      reached: v >= tgt
+    };
+  }
+
+  function scoreViralReadiness(video, opts) {
+    var v = video || {};
+    var o = opts || {};
+    var fmt = String(v.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+    var checks = [];
+    var add = function (id, ok, pts, maxPts, fix) {
+      checks.push({ id: id, ok: !!ok, pts: pts, maxPts: maxPts, fix: ok ? '' : fix });
+    };
+
+    // 1. Hook Power (25 pts)
+    var bestHook = null;
+    if (v.hookScores && v.hookScores.length) {
+      bestHook = v.hookScores.slice().sort(function (a, b) { return (b.verdict || 0) - (a.verdict || 0); })[0];
+    } else if (v.hooks && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (v.title) {
+      bestHook = scoreHook(v.title);
+    }
+    var hookVerdict = bestHook ? (bestHook.verdict || 0) : 0;
+    var hookPts = Math.round((hookVerdict / 100) * 25);
+    add('hook', hookVerdict >= 72, hookPts, 25,
+      bestHook ? ('Strengthen opening hook (' + hookVerdict + '/100): ' + bestHook.fix) : 'Write a concrete opening hook.');
+
+    // 2. Title + Thumbnail Packaging (25 pts)
+    var titleCheck = v.title ? checkTitle(v.title, v.thumbText || '') : { score: 0, issues: [{ message: 'Add a title.' }] };
+    var pkgPts = Math.round((titleCheck.score / 100) * 25);
+    add('packaging', titleCheck.score >= 76, pkgPts, 25,
+      titleCheck.issues.length ? ('Packaging: ' + titleCheck.issues[0].message) : 'Add a sharper title and 1-3 word thumbnail text.');
+
+    // 3. Retention Script Hygiene (20 pts)
+    var scriptText = String(v.script || '').trim();
+    var wc = scriptText ? scriptText.split(/\s+/).filter(Boolean).length : 0;
+    var minW = fmt === 'short' ? 30 : 90;
+    var maxW = fmt === 'short' ? 140 : 2500;
+    var hasBeat = /\[ON SCREEN:/i.test(scriptText) || /loop/i.test(String(v.loopNote || ''));
+    var weakOpen = WEAK_OPENINGS.test(scriptText);
+    var hasCheckFlag = !!v.needsCheck || /\[CHECK\]/.test(scriptText);
+    var scriptPts = 0;
+    if (wc >= minW && wc <= maxW) scriptPts += 8;
+    else if (wc > 0) scriptPts += 4;
+    if (!weakOpen && scriptText) scriptPts += 5;
+    if (!hasCheckFlag && scriptText) scriptPts += 4;
+    if (hasBeat) scriptPts += 3;
+    var scriptFix = !scriptText ? 'Write the script first.'
+      : hasCheckFlag ? 'Verify or remove [CHECK] numbers before filming.'
+      : weakOpen ? 'Cut the intro ("hey guys" / "welcome back") — open on the hook.'
+      : wc < minW || wc > maxW ? (fmt === 'short' ? 'Keep Short scripts tight: 30-140 words (15-55s).' : 'Expand script to at least 90 words.')
+      : !hasBeat ? 'Add [ON SCREEN: ...] visual pattern-interrupt beats.' : '';
+    add('script', scriptPts >= 16, scriptPts, 20, scriptFix);
+
+    // 4. SEO & Discovery (15 pts)
+    var desc = String(v.description || v.caption || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var hasShortsTag = fmt !== 'short' || /#shorts\b/i.test(desc + ' ' + String(v.title || '') + ' ' + tags.join(' '));
+    var hasPinned = !!String(v.pinnedComment || '').trim();
+    var seoPts = 0;
+    if (desc.length >= 60) seoPts += 5;
+    else if (desc.length > 0) seoPts += 2;
+    if (tags.length >= 8) seoPts += 4;
+    else if (tags.length >= 3) seoPts += 2;
+    if (hasShortsTag) seoPts += 3;
+    if (hasPinned) seoPts += 3;
+    var seoFix = desc.length < 60 ? 'Run SEO agent so first 2 description lines target search.'
+      : tags.length < 8 ? 'Add 8-15 disambiguating tags for search discovery.'
+      : !hasShortsTag ? 'Include #Shorts in the description or tags.'
+      : !hasPinned ? 'Add a pinned-comment question to spark replies.' : '';
+    add('seo', seoPts >= 12, seoPts, 15, seoFix);
+
+    // 5. Format, Asset & Peak Slot (15 pts)
+    var hasFile = /^https:\/\//.test(String(v.file || '').trim());
+    var hasThumb = !!String(v.thumbnailUrl || v.thumbnail || '').trim();
+    var sched = v.scheduledAt ? new Date(v.scheduledAt) : null;
+    var schedHour = sched && !isNaN(sched.getTime()) ? sched.getHours() : null;
+    var learned = Number.isInteger(o.bestHour) ? [o.bestHour] : [];
+    var peakOk = schedHour !== null && (learned.concat(PEAK_HOURS[fmt])).indexOf(schedHour) >= 0;
+    var pubPts = (hasFile ? 6 : 0) + (hasThumb ? 4 : 0) + (peakOk ? 5 : (schedHour !== null ? 2 : 0));
+    var pubFix = !hasFile ? 'Attach a direct https:// video file URL.'
+      : !hasThumb ? 'Add a thumbnail brief or custom thumbnail URL.'
+      : !peakOk ? ('Schedule inside peak ' + (fmt === 'short' ? 'Shorts' : 'Video') + ' hours (IST).') : '';
+    add('publishing', pubPts >= 11, pubPts, 15, pubFix);
+
+    var total = hookPts + pkgPts + scriptPts + seoPts + pubPts;
+    var band = total >= 80 ? 'VIRAL-READY' : total >= 60 ? 'PROMISING' : 'NEEDS WORK';
+    var topMissing = checks.filter(function (c) { return c.fix; }).sort(function (a, b) {
+      return (b.maxPts - b.pts) - (a.maxPts - a.pts);
+    })[0];
+
+    return {
+      score: clamp(total, 0, 100),
+      band: band,
+      format: fmt,
+      breakdown: {
+        hook: { pts: hookPts, max: 25 },
+        packaging: { pts: pkgPts, max: 25 },
+        script: { pts: scriptPts, max: 20 },
+        seo: { pts: seoPts, max: 15 },
+        publishing: { pts: pubPts, max: 15 }
+      },
+      checks: checks,
+      topFix: topMissing ? topMissing.fix : ''
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
+    TARGET_VIEWS: TARGET_VIEWS,
     scoreHook: scoreHook,
     scoreHooks: scoreHooks,
     classifyHook: classifyHook,
@@ -726,6 +852,8 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    viralProgress: viralProgress,
+    scoreViralReadiness: scoreViralReadiness
   };
 });
