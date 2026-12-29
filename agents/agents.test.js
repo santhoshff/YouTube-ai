@@ -325,12 +325,21 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.strictEqual(r.value.queryChecks[0].matched, true);
     assert.strictEqual(r.value.queryChecks[2].matched, false);
   });
-  await test('shorts agent extracts scored Shorts', async () => {
+  await test('shorts agent extracts scored Shorts with optional title and loopLine', async () => {
     const r = await A.makeApi(opts([{
-      shorts: [{ hook: 'Stop paying for captions when this tool is free.', script: words(25), thumbText: 'ZERO COST' }]
+      shorts: [{ title: 'Free Captions Trick', hook: 'Stop paying for captions when this tool is free.', script: words(25), thumbText: 'ZERO COST', loopLine: 'And that is why you should' }]
     }])).shorts({ topic: 'Free captions', script: words(60) });
     assert.ok(r.ok && r.value.shorts.length === 1);
+    assert.strictEqual(r.value.shorts[0].title, 'Free Captions Trick');
+    assert.strictEqual(r.value.shorts[0].loopLine, 'And that is why you should');
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
+  });
+  await test('script agent allows longer scripts when format is long', async () => {
+    const longScript = Object.assign(goodScript(), { script: words(260) });
+    const shortRes = await A.makeApi(opts([longScript, longScript])).script({ topic: 'Deep dive', format: 'short', sourceText: SOURCE_TEXT });
+    assert.strictEqual(shortRes.ok, false);
+    const longRes = await A.makeApi(opts([longScript])).script({ topic: 'Deep dive', format: 'long', sourceText: SOURCE_TEXT });
+    assert.strictEqual(longRes.ok, true);
   });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

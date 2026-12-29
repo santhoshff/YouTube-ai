@@ -491,4 +491,17 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- growth settings & format selects ---------- */
+.edit select {
+  width: 100%; min-width: 0; min-height: 48px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  font: inherit; color: inherit;
+}
+.check-line {
+  display: flex; align-items: center; gap: 10px;
+  font-weight: 500; font-size: 14px; cursor: pointer; min-height: 32px;
+}
+.check-line input[type="checkbox"] {
+  width: 18px; min-width: 18px; height: 18px; min-height: 18px; margin: 0; accent-color: var(--ink);
+}
+.meta-row { padding-top: 10px; border-top: 1px solid var(--line); }
