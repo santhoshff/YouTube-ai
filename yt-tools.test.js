@@ -107,5 +107,55 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('Shorts, Direct URL & 1M-View Readiness');
+test('ensureShortsHashtag appends #Shorts once without duplication', () => {
+  assert.strictEqual(T.ensureShortsHashtag('Quick tip'), 'Quick tip #Shorts');
+  assert.strictEqual(T.ensureShortsHashtag('Quick tip #shorts'), 'Quick tip #shorts');
+  assert.strictEqual(T.ensureShortsHashtag(''), '#Shorts');
+});
+test('normalizeDirectVideoUrl converts Dropbox dl=0 and warns on Google Drive /view', () => {
+  const db = T.normalizeDirectVideoUrl('https://www.dropbox.com/scl/fi/abc/clip.mp4?rlkey=x&dl=0');
+  assert.ok(db.url.includes('dl=1') && db.converted === 'dropbox' && !db.warning);
+  const gd = T.normalizeDirectVideoUrl('https://drive.google.com/file/d/12345/view?usp=sharing');
+  assert.ok(gd.warning && /Google Drive/i.test(gd.warning));
+  const yt = T.normalizeDirectVideoUrl('https://youtu.be/abc123');
+  assert.ok(yt.warning);
+  const r2 = T.normalizeDirectVideoUrl('https://pub-123.r2.dev/short.mp4');
+  assert.strictEqual(r2.warning, '');
+});
+test('inferKind classifies Shorts, lists, experiments, comparisons, and tutorials', () => {
+  assert.strictEqual(T.inferKind({ format: 'short', title: 'How to edit' }), 'short');
+  assert.strictEqual(T.inferKind({ title: '7 AI tools for video' }), 'list');
+  assert.strictEqual(T.inferKind({ title: 'I tested 5 editors for 7 days' }), 'experiment');
+  assert.strictEqual(T.inferKind({ title: 'CapCut vs Premiere Pro' }), 'comparison');
+  assert.strictEqual(T.inferKind({ title: 'How to fix audio levels' }), 'tutorial');
+});
+test('scoreReadiness distinguishes viral-ready Short from incomplete video', () => {
+  const readyShort = {
+    format: 'short',
+    title: '7 AI tools save 4 hours',
+    hooks: ['If you waste 4 hours editing, stop before you quit?'],
+    script: 'Stop wasting four hours every night editing clips. These seven tools cut captions and silence in seconds.',
+    caption: 'Fast Shorts workflow #Shorts',
+    description: 'Fast Shorts workflow #Shorts',
+    thumbText: 'CUT TIME',
+    loopLine: 'And that is why you stop editing manually.',
+    file: 'https://pub-123.r2.dev/short.mp4'
+  };
+  const weak = {
+    format: 'video',
+    title: 'Video',
+    script: 'Some number 99 [CHECK]',
+    file: 'https://drive.google.com/file/d/abc/view'
+  };
+  const rGood = T.scoreReadiness(readyShort);
+  const rWeak = T.scoreReadiness(weak);
+  assert.strictEqual(rGood.format, 'short');
+  assert.ok(rGood.score >= 80 && rGood.band === 'VIRAL-READY', 'got ' + rGood.score);
+  assert.ok(rWeak.score < 60 && rWeak.band === 'HOLD', 'got ' + rWeak.score);
+  assert.ok(rWeak.fixes.some(f => /\[CHECK\]/.test(f)));
+  assert.ok(rWeak.fixes.some(f => /Google Drive/i.test(f)));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
