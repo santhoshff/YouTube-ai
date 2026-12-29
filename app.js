@@ -526,7 +526,7 @@
       '<div class="chip-row" style="margin-top:12px">' + formatPill(v) + chip + viralBadge(vr) + '</div>' +
       '<p class="caption">' + esc(v.caption) + '</p>' + call +
       viralChecklist(vr, 'vr-ap-' + v.id) +
-      '<div class="panel-lamps"><div class="lamps' + (e.gates.length > 5 ? ' six' : '') + '" role="group" aria-label="Gates before posting">' + lamps + '</div>' +
+      '<div class="panel-lamps"><div class="lamps' + (e.gates.length >= 7 ? ' seven' : e.gates.length === 6 ? ' six' : '') + '" role="group" aria-label="Gates before posting">' + lamps + '</div>' +
       '<p class="status-line ' + statusKind + '">' + esc(status) + '</p>' +
       '<details class="gates" data-key="g' + v.id + '"' + (openKeys['g' + v.id] ? ' open' : '') + '><summary>See all gates (' + e.gates.length + ')</summary><ul class="gate-list">' + list + '</ul></details></div>' +
       '<div class="actions">' + actions + '</div></article>';

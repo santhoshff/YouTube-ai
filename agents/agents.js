@@ -435,6 +435,32 @@ function computeInsights(videos) {
   });
   const lesson = best && best.mean >= 1.5 ? best : null;
 
+  const byFormat = {};
+  ['short', 'video'].forEach(fmt => {
+    const sub = rows.filter(r => String(r.format || r.kind || '').toLowerCase() === fmt);
+    if (sub.length) {
+      byFormat[fmt] = {
+        count: sub.length,
+        avgViews: Math.round(sub.reduce((sum, x) => sum + x.views, 0) / sub.length),
+        mean: sub.reduce((sum, x) => sum + x.times, 0) / sub.length
+      };
+    }
+  });
+
+  const byFormula = {};
+  rows.forEach(r => {
+    const f = r.hookFormula || (r.hookScores && r.hookScores[0] && r.hookScores[0].formula) || '';
+    if (!f || f === 'Unclassified') return;
+    (byFormula[f] = byFormula[f] || []).push(r.times);
+  });
+  let bestFormula = null;
+  Object.keys(byFormula).forEach(f => {
+    const a = byFormula[f];
+    if (a.length < 2) return;
+    const mean = a.reduce((s, x) => s + x, 0) / a.length;
+    if (!bestFormula || mean > bestFormula.mean) bestFormula = { formula: f, mean, count: a.length };
+  });
+
   const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
   let bestHour = null;
   if (recent.length >= 10) {
@@ -446,7 +472,24 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+  return { ready: true, average: avg, rows, lesson, bestHour, byFormat, bestFormula };
+}
+
+function formatLesson(videos) {
+  const ins = computeInsights((videos || []).filter(x => x.status === 'posted' && typeof x.views === 'number'));
+  if (!ins || !ins.ready) return '';
+  const parts = [];
+  if (ins.lesson) parts.push(ins.lesson.kind + ' videos average ' + ins.lesson.mean.toFixed(1) + 'x views.');
+  if (ins.byFormat && ins.byFormat.short && ins.byFormat.video) {
+    parts.push('Shorts average ' + ins.byFormat.short.avgViews + ' views vs long-form ' + ins.byFormat.video.avgViews + ' views.');
+  }
+  if (ins.bestFormula && ins.bestFormula.mean >= 1.2) {
+    parts.push('Top hook formula: ' + ins.bestFormula.formula + ' (' + ins.bestFormula.mean.toFixed(1) + 'x avg).');
+  }
+  if (ins.bestHour) {
+    parts.push('Best posting hour: ' + ins.bestHour.hour + ':00.');
+  }
+  return parts.join(' ');
 }
 
 /* ---------- the whole thing, one call each ---------- */
@@ -465,6 +508,6 @@ function makeApi(options) {
 }
 
 module.exports = {
-  AGENTS, DEFAULT_MODEL, FALLBACK_MODELS, thinkingFor, isGemini3, makeApi, runAgent, callGemini, computeInsights, scoreTopic, GeminiError,
+  AGENTS, DEFAULT_MODEL, FALLBACK_MODELS, thinkingFor, isGemini3, makeApi, runAgent, callGemini, computeInsights, formatLesson, scoreTopic, GeminiError,
   _internals: { normUrl, hostOf, numbersIn, sentences, wordCount, parseJson, formatVoice }
 };

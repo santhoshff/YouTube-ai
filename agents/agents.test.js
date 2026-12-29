@@ -347,6 +347,22 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.strictEqual(vShort.ok, true);
     assert.strictEqual(vShort.tries, 2);
   });
+  await test('computeInsights and formatLesson summarize format and hook formula winners', () => {
+    const videos = [
+      { id: 1, kind: 'short', format: 'short', views: 50000, status: 'posted', hookScores: [{ formula: 'The Statistic' }] },
+      { id: 2, kind: 'short', format: 'short', views: 60000, status: 'posted', hookScores: [{ formula: 'The Statistic' }] },
+      { id: 3, kind: 'short', format: 'short', views: 40000, status: 'posted', hookScores: [{ formula: 'The Mistake' }] },
+      { id: 4, kind: 'video', format: 'video', views: 10000, status: 'posted', hookScores: [{ formula: 'The Question' }] }
+    ];
+    const ins = A.computeInsights(videos);
+    assert.strictEqual(ins.ready, true);
+    assert.strictEqual(ins.byFormat.short.avgViews, 50000);
+    assert.strictEqual(ins.byFormat.video.avgViews, 10000);
+    assert.strictEqual(ins.bestFormula.formula, 'The Statistic');
+    const lesson = A.formatLesson(videos);
+    assert.ok(/Shorts average 50000 views/.test(lesson), lesson);
+    assert.ok(/Top hook formula: The Statistic/.test(lesson), lesson);
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
