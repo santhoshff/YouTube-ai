@@ -332,6 +332,32 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('script agent allows 40-word Short script and sends format instructions', async () => {
+    let seenPrompt = '';
+    const fetchImpl = async (url, init) => {
+      const b = JSON.parse(init.body);
+      seenPrompt = b.contents[0].parts[0].text;
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        hooks: ['Stop editing manually today.', '3 free apps save hours.', 'Fix your hook first.'],
+        script: words(45),
+        caption: 'Quick Short #Shorts'
+      }) }] } }] }) };
+    };
+    const r = await A.makeApi({ apiKey: 'k', fetchImpl }).script({ topic: 'AI apps', format: 'short', sourceText: 'Free tools.' });
+    assert.ok(r.ok);
+    assert.ok(/YouTube Short/.test(seenPrompt));
+  });
+  await test('computeInsights reports Shorts vs Videos averages', () => {
+    const ins = A.computeInsights([
+      { id: 1, kind: 'short', format: 'short', views: 50000, postedAt: '2026-12-01T10:00:00Z' },
+      { id: 2, kind: 'short', format: 'short', views: 150000, postedAt: '2026-12-02T10:00:00Z' },
+      { id: 3, kind: 'video', format: 'video', views: 20000, postedAt: '2026-12-03T10:00:00Z' }
+    ]);
+    assert.ok(ins.ready);
+    assert.strictEqual(ins.byFormat.short.count, 2);
+    assert.strictEqual(ins.byFormat.short.avg, 100000);
+    assert.strictEqual(ins.byFormat.video.avg, 20000);
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

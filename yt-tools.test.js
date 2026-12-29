@@ -107,5 +107,63 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('Shorts meta, Drive/Dropbox links & 1M Readiness');
+test('normalizeVideoUrl converts Google Drive and Dropbox sharing links', () => {
+  assert.strictEqual(
+    T.normalizeVideoUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing'),
+    'https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOp&export=download&confirm=t'
+  );
+  assert.strictEqual(
+    T.normalizeVideoUrl('https://www.dropbox.com/s/xyz123/short.mp4?dl=0'),
+    'https://dl.dropboxusercontent.com/s/xyz123/short.mp4'
+  );
+  assert.strictEqual(
+    T.normalizeVideoUrl('https://cdn.example.com/v1.mp4'),
+    'https://cdn.example.com/v1.mp4'
+  );
+});
+
+test('ensureShortsMeta appends #Shorts and Shorts tags and youtubeUrlFor picks shorts path', () => {
+  const meta = T.ensureShortsMeta({ format: 'short', title: '3 free AI apps', description: 'Quick rundown.', tags: ['ai', 'AI', 'apps'] });
+  assert.ok(/#Shorts\b/.test(meta.description));
+  assert.ok(meta.tags.includes('Shorts') && meta.tags.includes('YouTube Shorts'));
+  assert.strictEqual(meta.tags.filter(t => t.toLowerCase() === 'ai').length, 1);
+  assert.strictEqual(T.youtubeUrlFor('abc123', 'short'), 'https://youtube.com/shorts/abc123');
+  assert.strictEqual(T.youtubeUrlFor('abc123', 'video'), 'https://youtu.be/abc123');
+});
+
+test('scoreReadiness ranks a complete Short higher than an unfinished draft', () => {
+  const good = T.scoreReadiness({
+    format: 'short',
+    title: '3 free AI tools that cut editing 50%',
+    thumbText: 'ZERO COST',
+    hooks: ['97% of creators waste 4 hours editing unless you stop this'],
+    script: '[ON SCREEN: timer] ' + 'word '.repeat(45),
+    description: 'Cut editing time in half with 3 free AI apps on your phone. #Shorts',
+    caption: 'Save these 3 free editing apps! #Shorts',
+    tags: ['ai tools', 'editing', 'Shorts'],
+    queryChecks: [{ query: 'free ai editing', matched: true }],
+    file: 'https://cdn.example.com/short.mp4',
+    needsCheck: false
+  });
+  const weak = T.scoreReadiness({ format: 'short', title: 'Video', script: '' });
+  assert.ok(good.score > weak.score);
+  assert.ok(['VIRAL-READY', 'STRONG'].includes(good.band));
+  assert.strictEqual(weak.band, 'NEEDS WORK');
+  assert.ok(weak.fixes.length > 0);
+});
+
+test('formatCompact and millionProgress compute accurate 1M milestones', () => {
+  assert.strictEqual(T.formatCompact(950), '950');
+  assert.strictEqual(T.formatCompact(12500), '13K');
+  assert.strictEqual(T.formatCompact(1000000), '1M');
+  assert.strictEqual(T.formatCompact(2400000), '2.4M');
+  const p = T.millionProgress(250000, 1000000);
+  assert.strictEqual(p.pct, 25);
+  assert.strictEqual(p.remaining, 750000);
+  assert.strictEqual(p.reached, false);
+  assert.strictEqual(T.millionProgress(1200000, 1000000).reached, true);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

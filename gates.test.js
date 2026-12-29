@@ -285,5 +285,25 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+console.log('Scheduled counts & configurable maxPerDay');
+test('scheduled videos count toward usedOnDay and block exceeding maxPerDay', function () {
+  var sched1 = { id: 1, status: 'scheduled', publishAt: at(12, 0).toISOString() };
+  var sched2 = { id: 2, status: 'scheduled', publishAt: at(15, 0).toISOString() };
+  assert.strictEqual(G.scheduledOnDay([sched1, sched2], at(19, 0)), 2);
+  assert.strictEqual(G.usedOnDay([sched1, sched2], at(19, 0)), 2);
+  var v = G.approve(video(), at(9, 0));
+  var blocked = G.evaluate(v, ctx(at(19, 5), { videos: [v, sched1, sched2] }));
+  assert.strictEqual(blocked.ready, false);
+  assert.strictEqual(blocked.gates.filter(function (g) { return g.id === 'limit'; })[0].pass, false);
+  var allowed = G.evaluate(v, ctx(at(19, 5), { videos: [v, sched1, sched2], maxPerDay: 4 }));
+  assert.strictEqual(allowed.ready, true);
+});
+test('clampMaxPerDay bounds values to YouTube API quota range 1..6', function () {
+  assert.strictEqual(G.clampMaxPerDay(0), 1);
+  assert.strictEqual(G.clampMaxPerDay(99), 6);
+  assert.strictEqual(G.clampMaxPerDay('bad'), 2);
+  assert.strictEqual(G.clampMaxPerDay(4), 4);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

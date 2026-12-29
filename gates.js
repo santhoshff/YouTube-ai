@@ -20,6 +20,7 @@
   'use strict';
 
   var MAX_PER_DAY = 2;
+  var MAX_API_UPLOADS_PER_DAY = 6; // YouTube Data API v3 default: 10,000 units/day, ~1,600 units/upload
   var QUIET_START = 22;   // quiet from 10 pm ...
   var QUIET_END = 7;      // ... until 7 am
   var MAX_LATE_HOURS = 3; // a slot missed by more than this moves to the next slot
@@ -72,11 +73,41 @@
     return h >= QUIET_START || h < QUIET_END;
   }
 
+  function clampMaxPerDay(n) {
+    var x = Math.round(Number(n));
+    if (!isFinite(x)) return MAX_PER_DAY;
+    return Math.min(MAX_API_UPLOADS_PER_DAY, Math.max(1, x));
+  }
+
   function postedToday(videos, now) {
     var key = dayKey(now);
     var n = 0;
     (videos || []).forEach(function (v) {
       if (v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
+    });
+    return n;
+  }
+
+  function scheduledOnDay(videos, dayDate) {
+    var key = dayKey(dayDate);
+    var n = 0;
+    (videos || []).forEach(function (v) {
+      if (v.status === 'scheduled' && (v.publishAt || v.scheduledAt) && dayKey(new Date(v.publishAt || v.scheduledAt)) === key) n++;
+    });
+    return n;
+  }
+
+  function usedOnDay(videos, dayDate) {
+    var key = dayKey(dayDate);
+    var n = 0;
+    (videos || []).forEach(function (v) {
+      if (!v) return;
+      if (v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
+      else if (v.status === 'scheduled' && (v.publishAt || v.scheduledAt) && dayKey(new Date(v.publishAt || v.scheduledAt)) === key) n++;
+      else if (v.status === 'posting') {
+        var ref = v.postingPublishAt || v.scheduledAt || v.postingAt;
+        if (ref && dayKey(new Date(ref)) === key) n++;
+      }
     });
     return n;
   }
@@ -131,10 +162,11 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
-    var used = postedToday(ctx.videos, now);
+    var maxDay = ctx.maxPerDay !== undefined ? clampMaxPerDay(ctx.maxPerDay) : MAX_PER_DAY;
+    var used = usedOnDay(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < maxDay,
+      detail: used + ' of ' + maxDay + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
@@ -218,9 +250,11 @@
   }
 
   return {
-    MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
+    MAX_PER_DAY: MAX_PER_DAY, MAX_API_UPLOADS_PER_DAY: MAX_API_UPLOADS_PER_DAY,
+    QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    clampMaxPerDay: clampMaxPerDay, postedToday: postedToday, scheduledOnDay: scheduledOnDay, usedOnDay: usedOnDay,
+    nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };
