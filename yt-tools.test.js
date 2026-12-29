@@ -107,5 +107,60 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+test('parseIsoDuration parses YouTube PT durations cleanly', () => {
+  assert.strictEqual(T.parseIsoDuration('PT45S'), 45);
+  assert.strictEqual(T.parseIsoDuration('PT2M15S'), 135);
+  assert.strictEqual(T.parseIsoDuration('PT1H0M5S'), 3605);
+  assert.strictEqual(T.parseIsoDuration('invalid'), null);
+});
+
+test('checkReadiness rewards strong Short packaging and flags weak/unverified videos', () => {
+  const strongShort = {
+    format: 'short',
+    title: '3 AI tools that save you 4 hours weekly #Shorts',
+    thumbText: 'ZERO COST',
+    hooks: ['Stop wasting 4 hours every week editing videos you can automate today?'],
+    script: 'Clean verified script with no flags.',
+    description: 'Cut your weekly editing time with three free AI tools.\n\nFast workflow breakdown for creators.\n#Shorts',
+    tags: ['Shorts', 'ai tools', 'video editing'],
+    file: 'https://cdn.example.com/short.mp4',
+    needsCheck: false
+  };
+  const weakVideo = {
+    format: 'video',
+    title: 'Amazing Ultimate Update',
+    script: 'This has 99% speedup [CHECK]',
+    description: 'Short',
+    tags: [],
+    file: 'local.mp4',
+    needsCheck: true
+  };
+  const rs = T.checkReadiness(strongShort, { targetViews: 1000000 });
+  const rw = T.checkReadiness(weakVideo, { targetViews: 1000000 });
+  assert.ok(rs.score >= 80 && rs.band === 'READY', 'expected strong short READY, got ' + rs.score);
+  assert.ok(rw.score < 50 && rw.band === 'WEAK', 'expected weak video WEAK, got ' + rw.score);
+  assert.ok(rw.fixes.length >= 3);
+});
+
+test('goalProgress computes 1M-view milestones, format averages, velocity, and engagement', () => {
+  const nowMs = Date.parse('2026-12-29T12:00:00Z');
+  const vids = [
+    { id: 1, title: 'Hit Short', format: 'short', status: 'posted', views: 1200000, likes: 60000, comments: 2000, postedAt: '2026-12-28T12:00:00Z', youtubeUrl: 'https://youtube.com/shorts/a' },
+    { id: 2, title: 'Mid Short', format: 'short', status: 'posted', views: 20000, likes: 1000, comments: 50, postedAt: '2026-12-29T02:00:00Z' },
+    { id: 3, title: 'Long Vid', format: 'video', status: 'posted', views: 150000, likes: 5000, comments: 300, postedAt: '2026-12-27T12:00:00Z' }
+  ];
+  const gp = T.goalProgress(vids, 1000000, nowMs);
+  assert.strictEqual(gp.countPosted, 3);
+  assert.strictEqual(gp.countMillion, 1);
+  assert.strictEqual(gp.count100k, 2);
+  assert.strictEqual(gp.count10k, 3);
+  assert.strictEqual(gp.byFormat.short.count, 2);
+  assert.strictEqual(gp.byFormat.short.avgViews, 610000);
+  assert.strictEqual(gp.byFormat.video.avgViews, 150000);
+  assert.strictEqual(gp.rows[0].milestone, '1M+');
+  assert.strictEqual(gp.rows[0].viewsPerHour, 50000);
+  assert.ok(gp.rows[0].engagementPct > 5);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

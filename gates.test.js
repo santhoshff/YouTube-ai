@@ -285,5 +285,46 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+console.log('Scheduling and configurable daily limits');
+test('maxPerDay honors settings up to HARD_MAX_PER_DAY (6)', function () {
+  var v = G.approve(video(), at(10, 0));
+  var posted = [1, 2].map(function (i) { return video({ id: i, status: 'posted', postedAt: at(9, i).toISOString() }); });
+  var blocked = G.evaluate(v, ctx(at(19, 5), { videos: posted.concat([v]) }));
+  assert.strictEqual(blocked.ready, false);
+  var allowed = G.evaluate(v, ctx(at(19, 5), { videos: posted.concat([v]), maxPerDay: 4 }));
+  assert.strictEqual(allowed.ready, true);
+  var capped = [1, 2, 3, 4, 5, 6].map(function (i) { return video({ id: i, status: 'posted', postedAt: at(9, i).toISOString() }); });
+  var overHard = G.evaluate(v, ctx(at(19, 5), { videos: capped.concat([v]), maxPerDay: 10 }));
+  assert.strictEqual(overHard.ready, false);
+});
+test('countForDay counts scheduled uploads on their target day, not today', function () {
+  var tomorrow = at(12, 0);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  var vids = [
+    video({ id: 1, status: 'scheduled', publishAt: tomorrow.toISOString(), postedAt: null }),
+    video({ id: 2, status: 'posted', postedAt: at(9, 0).toISOString() })
+  ];
+  assert.strictEqual(G.countForDay(vids, at(10, 0)), 1);
+  assert.strictEqual(G.countForDay(vids, tomorrow), 1);
+});
+test('evaluateSchedule allows future non-quiet slots and refuses unapproved or quiet slots', function () {
+  var future = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  var ok = G.evaluateSchedule(future, ctx(at(10, 0), { videos: [future] }));
+  assert.strictEqual(ok.ready, true);
+  assert.strictEqual(ok.mode, 'schedule');
+  assert.strictEqual(ok.publishAt, at(19, 0).toISOString());
+
+  var unapproved = video({ scheduledAt: at(19, 0).toISOString() });
+  assert.strictEqual(G.evaluateSchedule(unapproved, ctx(at(10, 0), { videos: [unapproved] })).ready, false);
+
+  var quietFuture = G.approve(video({ scheduledAt: at(23, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.evaluateSchedule(quietFuture, ctx(at(10, 0), { videos: [quietFuture] })).ready, false);
+
+  var dueNow = G.approve(video({ scheduledAt: at(19, 0).toISOString() }), at(10, 0));
+  var imm = G.evaluateSchedule(dueNow, ctx(at(19, 10), { videos: [dueNow] }));
+  assert.strictEqual(imm.ready, true);
+  assert.strictEqual(imm.mode, 'immediate');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

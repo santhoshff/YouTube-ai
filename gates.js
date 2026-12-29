@@ -20,6 +20,8 @@
   'use strict';
 
   var MAX_PER_DAY = 2;
+  var HARD_MAX_PER_DAY = 6; // YouTube Data API default quota is 10,000 units/day (1,600 per videos.insert)
+  var MIN_SCHEDULE_LEAD_MS = 5 * 60000;
   var QUIET_START = 22;   // quiet from 10 pm ...
   var QUIET_END = 7;      // ... until 7 am
   var MAX_LATE_HOURS = 3; // a slot missed by more than this moves to the next slot
@@ -72,13 +74,26 @@
     return h >= QUIET_START || h < QUIET_END;
   }
 
-  function postedToday(videos, now) {
-    var key = dayKey(now);
+  function maxAllowed(ctx) {
+    var m = ctx && Number(ctx.maxPerDay);
+    if (Number.isInteger(m) && m >= 1 && m <= HARD_MAX_PER_DAY) return m;
+    return MAX_PER_DAY;
+  }
+
+  function countForDay(videos, targetDate) {
+    var key = dayKey(targetDate);
     var n = 0;
     (videos || []).forEach(function (v) {
-      if (v.postedAt && dayKey(new Date(v.postedAt)) === key) n++;
+      if (!v) return;
+      if (v.postedAt && dayKey(new Date(v.postedAt)) === key) { n++; return; }
+      if (v.status === 'scheduled' && v.publishAt && dayKey(new Date(v.publishAt)) === key) { n++; return; }
+      if (v.status === 'posting' && (v.pendingPublishAt || v.postingAt) && dayKey(new Date(v.pendingPublishAt || v.postingAt)) === key) { n++; }
     });
     return n;
+  }
+
+  function postedToday(videos, now) {
+    return countForDay(videos, now);
   }
 
   /* The next time this video's slot (same hour and minute) comes round,
@@ -112,12 +127,14 @@
   }
 
   /* Check one video against the five gates.
-     ctx = { now: Date, paused: boolean, videos: [all videos] } */
+     ctx = { now: Date, paused: boolean, videos: [all videos], maxPerDay?: number } */
   function evaluate(video, ctx) {
     var now = ctx.now || new Date();
     if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
     if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
+    if (video.status === 'scheduled') return { ready: false, final: 'scheduled', gates: [], blockers: [] };
 
+    var limit = maxAllowed(ctx);
     var gates = [];
     if (!isComplete(video)) {
       gates.push({ id: 'complete', label: 'Video, title and caption', pass: false, detail: 'Something is missing' });
@@ -133,8 +150,8 @@
     });
     var used = postedToday(ctx.videos, now);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
@@ -145,6 +162,41 @@
 
     var blockers = gates.filter(function (g) { return !g.pass; });
     return { ready: blockers.length === 0, gates: gates, blockers: blockers, nextSlot: tg.next || null };
+  }
+
+  /* Checks whether an approved video can be uploaded right now via YouTube native publishAt
+     scheduling (when its slot is >= 5 min in the future, outside quiet hours) or immediate post. */
+  function evaluateSchedule(video, ctx) {
+    var now = (ctx && ctx.now) || new Date();
+    var ev = evaluate(video, ctx || {});
+    if (ev.ready) return Object.assign({}, ev, { mode: 'immediate', publishAt: null });
+    if (ev.final) return Object.assign({}, ev, { mode: null, publishAt: null });
+
+    var at = video.scheduledAt ? new Date(video.scheduledAt) : null;
+    if (!at || isNaN(at.getTime())) return Object.assign({}, ev, { mode: null, publishAt: null });
+    var isFuture = at.getTime() >= now.getTime() + MIN_SCHEDULE_LEAD_MS;
+    if (!isFuture || isQuietHour(at)) return Object.assign({}, ev, { mode: null, publishAt: null });
+
+    var limit = maxAllowed(ctx);
+    var usedTarget = countForDay(ctx.videos, at);
+    var gates = ev.gates.map(function (g) {
+      if (g.id === 'time') {
+        return { id: 'time', label: 'Right time', pass: true, detail: 'Schedule on YouTube for ' + dayWord(at, now) + ' at ' + clock(at) };
+      }
+      if (g.id === 'limit') {
+        return { id: 'limit', label: 'Daily limit', pass: usedTarget < limit, detail: usedTarget + ' of ' + limit + ' posts on ' + dayWord(at, now) };
+      }
+      return g;
+    });
+    var blockers = gates.filter(function (g) { return !g.pass; });
+    return {
+      ready: blockers.length === 0,
+      mode: blockers.length === 0 ? 'schedule' : null,
+      publishAt: blockers.length === 0 ? at.toISOString() : null,
+      gates: gates,
+      blockers: blockers,
+      nextSlot: null
+    };
   }
 
   /* If a slot was missed or fell in quiet hours, move it to the next slot.
@@ -218,9 +270,11 @@
   }
 
   return {
-    MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
+    MAX_PER_DAY: MAX_PER_DAY, HARD_MAX_PER_DAY: HARD_MAX_PER_DAY, MIN_SCHEDULE_LEAD_MS: MIN_SCHEDULE_LEAD_MS,
+    QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    postedToday: postedToday, countForDay: countForDay, nextSlot: nextSlot,
+    evaluate: evaluate, evaluateSchedule: evaluateSchedule, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };

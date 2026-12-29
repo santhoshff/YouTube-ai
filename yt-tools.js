@@ -716,7 +716,220 @@
     };
   }
 
+  /* ---------- 7. 1M-View Readiness & Goal Progress ---------- */
+
+  var DEFAULT_VIEW_TARGET = 1000000;
+
+  function parseIsoDuration(iso) {
+    var m = String(iso || '').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+    if (!m) return null;
+    var h = Number(m[1] || 0);
+    var min = Number(m[2] || 0);
+    var sec = Number(m[3] || 0);
+    var total = h * 3600 + min * 60 + sec;
+    return total >= 0 ? total : null;
+  }
+
+  function hasShortsTag(text) {
+    return /(^|[\s,(])#shorts?\b/i.test(String(text || ''));
+  }
+
+  function hasChapters(desc) {
+    var lines = String(desc || '').split(/\r?\n/).filter(function (l) {
+      return /^\s*\d{1,2}:\d{2}(?::\d{2})?\s+\S/.test(l);
+    });
+    return lines.length >= 3 && /^\s*0?0:00\s+/.test(lines[0]);
+  }
+
+  function checkReadiness(video, opts) {
+    var v = video || {};
+    var o = opts || {};
+    var format = v.format === 'video' ? 'video' : 'short';
+    var targetViews = Number.isFinite(Number(o.targetViews)) && Number(o.targetViews) > 0
+      ? Math.round(Number(o.targetViews)) : DEFAULT_VIEW_TARGET;
+    var checks = [];
+    var score = 0;
+
+    // 1. Hook strength (25 pts)
+    var bestHook = null;
+    if (v.hookScores && v.hookScores.length) {
+      bestHook = v.hookScores.slice().sort(function (a, b) { return (b.verdict || 0) - (a.verdict || 0); })[0];
+    } else if (v.hooks && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    }
+    if (bestHook && bestHook.verdict >= 72) {
+      score += 25;
+      checks.push({ id: 'hook', label: 'Opening hook', status: 'pass', detail: 'STRONG (' + bestHook.verdict + '/100, ' + bestHook.formula + ')', fix: '' });
+    } else if (bestHook && bestHook.verdict >= 55) {
+      score += 15;
+      checks.push({ id: 'hook', label: 'Opening hook', status: 'warn', detail: 'WORKABLE (' + bestHook.verdict + '/100)', fix: bestHook.fix || 'Sharpen the opening line with a concrete number and stakes.' });
+    } else {
+      checks.push({ id: 'hook', label: 'Opening hook', status: 'fail', detail: bestHook ? ('WEAK (' + bestHook.verdict + '/100)') : 'No scored hook yet', fix: (bestHook && bestHook.fix) || 'Write hooks with a number, "you", stakes, and curiosity.' });
+    }
+
+    // 2. Title + thumbnail pairing (25 pts)
+    var titleText = String(v.title || '').trim();
+    var thumbText = String(v.thumbText || '').trim();
+    var tc = titleText ? checkTitle(titleText, thumbText) : null;
+    if (tc && tc.score >= 75) {
+      score += 25;
+      checks.push({ id: 'title', label: 'Title & thumbnail', status: 'pass', detail: tc.score + '/100 (' + tc.chars + ' chars)', fix: '' });
+    } else if (tc && tc.score >= 55) {
+      score += 15;
+      checks.push({ id: 'title', label: 'Title & thumbnail', status: 'warn', detail: tc.score + '/100 (' + tc.chars + ' chars)', fix: (tc.issues[0] && tc.issues[0].message) || 'Tighten title under 60 chars and avoid duplicating thumbnail words.' });
+    } else {
+      checks.push({ id: 'title', label: 'Title & thumbnail', status: 'fail', detail: tc ? (tc.score + '/100') : 'Missing title', fix: (tc && tc.issues[0] && tc.issues[0].message) || 'Write a concrete title under 60 chars paired with a 1-3 word thumb overlay.' });
+    }
+
+    // 3. SEO & format discovery metadata (20 pts)
+    var desc = String(v.description || v.caption || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var seoPts = 0;
+    var seoIssues = [];
+    if (desc.length >= 60) seoPts += 7;
+    else seoIssues.push('Write a fuller description (top 2 lines act as search snippet).');
+    if (tags.length >= 3 && tags.length <= 15) seoPts += 7;
+    else seoIssues.push('Add 3 to 15 disambiguating tags.');
+    if (format === 'short') {
+      if (hasShortsTag(titleText + ' ' + desc) || tags.some(function (t) { return /^shorts?$/i.test(t); })) seoPts += 6;
+      else seoIssues.push('Add #Shorts tag/hashtag for Shorts feed indexing.');
+    } else {
+      if (hasChapters(desc)) seoPts += 6;
+      else if (desc.length >= 150) { seoPts += 3; seoIssues.push('Add 0:00 YouTube chapters (3+ sections) to boost watch time and search.'); }
+      else seoIssues.push('Expand description and add 0:00 YouTube chapters (3+ sections).');
+    }
+    score += seoPts;
+    checks.push({
+      id: 'seo',
+      label: format === 'short' ? 'Shorts SEO & #Shorts' : 'Long-form SEO & chapters',
+      status: seoPts >= 18 ? 'pass' : seoPts >= 10 ? 'warn' : 'fail',
+      detail: seoPts + '/20 pts (' + tags.length + ' tags)',
+      fix: seoIssues[0] || ''
+    });
+
+    // 4. Fact grounding / no unresolved [CHECK] flags (15 pts)
+    var hasFlag = !!v.needsCheck || /\[CHECK\]/.test(String(v.script || ''));
+    if (!hasFlag && String(v.script || '').trim()) {
+      score += 15;
+      checks.push({ id: 'grounding', label: 'Fact check', status: 'pass', detail: 'Zero unresolved [CHECK] flags', fix: '' });
+    } else if (!hasFlag) {
+      score += 8;
+      checks.push({ id: 'grounding', label: 'Fact check', status: 'warn', detail: 'No script attached for fact verification', fix: 'Attach or generate the script to verify numbers.' });
+    } else {
+      checks.push({ id: 'grounding', label: 'Fact check', status: 'fail', detail: 'Unverified [CHECK] numbers remain', fix: 'Verify or remove every [CHECK] line before publishing.' });
+    }
+
+    // 5. Media & format spec ready (15 pts)
+    var fileUrl = String(v.file || '').trim();
+    var hasHttps = /^https:\/\//i.test(fileUrl);
+    var thumbOk = format === 'short' || /^https:\/\//i.test(String(v.thumbnailUrl || '').trim());
+    var mediaPts = 0;
+    var mediaFixes = [];
+    if (hasHttps) mediaPts += 10;
+    else mediaFixes.push('Attach a direct https:// .mp4 video download link.');
+    if (thumbOk) mediaPts += 5;
+    else { mediaPts += 2; mediaFixes.push('Attach a custom 16:9 thumbnail image link (.jpg/.png) for higher CTR.'); }
+    score += mediaPts;
+    checks.push({
+      id: 'media',
+      label: format === 'short' ? 'Vertical video link' : 'Video & thumbnail links',
+      status: mediaPts >= 15 ? 'pass' : mediaPts >= 10 ? 'warn' : 'fail',
+      detail: hasHttps ? (thumbOk ? 'Direct https media ready' : 'Video ready, custom thumbnail optional') : 'No direct https video link',
+      fix: mediaFixes[0] || ''
+    });
+
+    score = clamp(score, 0, 100);
+    var band = score >= 80 ? 'READY' : score >= 55 ? 'NEEDS WORK' : 'WEAK';
+    var fixes = checks.filter(function (c) { return c.fix; }).map(function (c) { return c.fix; });
+    return {
+      score: score,
+      band: band,
+      format: format,
+      targetViews: targetViews,
+      checks: checks,
+      fixes: fixes
+    };
+  }
+
+  function milestoneFor(views) {
+    if (views >= 1000000) return '1M+';
+    if (views >= 500000) return '500K+';
+    if (views >= 100000) return '100K+';
+    if (views >= 10000) return '10K+';
+    if (views >= 1000) return '1K+';
+    return 'Growing';
+  }
+
+  function videoGoal(video, targetViews, nowMs) {
+    var v = video || {};
+    var target = Number.isFinite(Number(targetViews)) && Number(targetViews) > 0
+      ? Math.round(Number(targetViews)) : DEFAULT_VIEW_TARGET;
+    var views = Number.isFinite(Number(v.views)) && Number(v.views) >= 0 ? Math.round(Number(v.views)) : 0;
+    var likes = Number.isFinite(Number(v.likes)) && Number(v.likes) >= 0 ? Math.round(Number(v.likes)) : 0;
+    var comments = Number.isFinite(Number(v.comments)) && Number(v.comments) >= 0 ? Math.round(Number(v.comments)) : 0;
+    var postedMs = v.postedAt ? new Date(v.postedAt).getTime() : NaN;
+    var refMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    var hoursLive = Number.isFinite(postedMs) && refMs > postedMs ? Math.max(0.25, (refMs - postedMs) / 3600000) : null;
+    var viewsPerHour = hoursLive ? Math.round(views / hoursLive) : null;
+    var pct = Math.min(100, Math.round((views / target) * 10000) / 100);
+    var engagementPct = views > 0 ? Math.round(((likes + comments) / views) * 1000) / 10 : 0;
+    return {
+      views: views,
+      likes: likes,
+      comments: comments,
+      targetViews: target,
+      pct: pct,
+      milestone: milestoneFor(views),
+      viewsPerHour: viewsPerHour,
+      engagementPct: engagementPct
+    };
+  }
+
+  function goalProgress(videos, targetViews, nowMs) {
+    var target = Number.isFinite(Number(targetViews)) && Number(targetViews) > 0
+      ? Math.round(Number(targetViews)) : DEFAULT_VIEW_TARGET;
+    var posted = (videos || []).filter(function (v) { return v && v.status === 'posted'; });
+    var synced = posted.filter(function (v) { return typeof v.views === 'number' && Number.isFinite(v.views); });
+    var totalViews = synced.reduce(function (s, v) { return s + Math.max(0, Math.round(v.views)); }, 0);
+    var avgViews = synced.length ? Math.round(totalViews / synced.length) : 0;
+    var countMillion = synced.filter(function (v) { return v.views >= target; }).length;
+    var count100k = synced.filter(function (v) { return v.views >= 100000; }).length;
+    var count10k = synced.filter(function (v) { return v.views >= 10000; }).length;
+    var count1k = synced.filter(function (v) { return v.views >= 1000; }).length;
+    var best = synced.slice().sort(function (a, b) { return b.views - a.views; })[0] || null;
+
+    var byFormat = { short: { count: 0, totalViews: 0, avgViews: 0 }, video: { count: 0, totalViews: 0, avgViews: 0 } };
+    synced.forEach(function (v) {
+      var fmt = v.format === 'video' ? 'video' : 'short';
+      byFormat[fmt].count += 1;
+      byFormat[fmt].totalViews += Math.max(0, Math.round(v.views));
+    });
+    ['short', 'video'].forEach(function (k) {
+      byFormat[k].avgViews = byFormat[k].count ? Math.round(byFormat[k].totalViews / byFormat[k].count) : 0;
+    });
+
+    var rows = synced.map(function (v) {
+      return Object.assign({ id: v.id, title: v.title, format: v.format === 'video' ? 'video' : 'short', youtubeUrl: v.youtubeUrl || '' }, videoGoal(v, target, nowMs));
+    }).sort(function (a, b) { return b.views - a.views; });
+
+    return {
+      targetViews: target,
+      countPosted: posted.length,
+      countSynced: synced.length,
+      totalViews: totalViews,
+      avgViews: avgViews,
+      countMillion: countMillion,
+      count100k: count100k,
+      count10k: count10k,
+      count1k: count1k,
+      bestVideo: best ? { id: best.id, title: best.title, views: best.views, format: best.format === 'video' ? 'video' : 'short' } : null,
+      byFormat: byFormat,
+      rows: rows
+    };
+  }
+
   return {
+    DEFAULT_VIEW_TARGET: DEFAULT_VIEW_TARGET,
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
     scoreHooks: scoreHooks,
@@ -726,6 +939,11 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    parseIsoDuration: parseIsoDuration,
+    checkReadiness: checkReadiness,
+    milestoneFor: milestoneFor,
+    videoGoal: videoGoal,
+    goalProgress: goalProgress
   };
 });
