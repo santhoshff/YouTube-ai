@@ -332,6 +332,39 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('script agent supports long-form video word bounds (180-650)', async () => {
+    const longRes = await A.makeApi(opts([{
+      hooks: ['Stop losing viewers at 30 seconds.', '3 fixes that hold 70% retention.', 'Why your long videos die early.'],
+      script: words(240) + '.',
+      caption: 'Full breakdown.'
+    }])).script({ topic: 'Retention', format: 'video', sourceText: SOURCE_TEXT });
+    assert.ok(longRes.ok);
+    const shortBad = await A.makeApi(opts([goodScript(), goodScript()])).script({ topic: 'Retention', format: 'video', sourceText: SOURCE_TEXT });
+    assert.strictEqual(shortBad.ok, false);
+  });
+  await test('seo agent auto-adds #Shorts and Shorts tag for short format', async () => {
+    const r = await A.makeApi(opts([{
+      description: 'Learn free captions on your phone fast.',
+      tags: ['free captions', 'subtitles', 'ai video'],
+      queries: ['free captions phone', 'ai subtitles', 'caption app']
+    }])).seo({ title: 'Free captions', format: 'short', script: words(40) });
+    assert.ok(r.ok);
+    assert.ok(/#Shorts/i.test(r.value.description));
+    assert.ok(r.value.tags.some(t => t.toLowerCase() === 'shorts'));
+  });
+  await test('computeInsights includes totalViews, byFormat, milestones, and bestVideo', () => {
+    const r = A.computeInsights([
+      { id: 1, kind: 'tools', format: 'short', views: 150000, postedAt: new Date(2026, 11, 1, 12).toISOString() },
+      { id: 2, kind: 'tools', format: 'short', views: 1000000, postedAt: new Date(2026, 11, 2, 19).toISOString() },
+      { id: 3, kind: 'tips', format: 'video', views: 50000, postedAt: new Date(2026, 11, 3, 15).toISOString() }
+    ]);
+    assert.strictEqual(r.totalViews, 1200000);
+    assert.strictEqual(r.milestones.m1, 1);
+    assert.strictEqual(r.milestones.k100, 2);
+    assert.strictEqual(r.byFormat.short.count, 2);
+    assert.strictEqual(r.byFormat.video.count, 1);
+    assert.strictEqual(r.bestVideo.id, 2);
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

@@ -1,0 +1,27 @@
+name: Autopilot Tick
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Reelworks /api/cron
+        env:
+          REELWORKS_URL: ${{ secrets.REELWORKS_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not set yet; skipping autopilot tick."
+            exit 0
+          fi
+          TARGET="${REELWORKS_URL:-https://reelworks-teal.vercel.app}"
+          TARGET="${TARGET%/}"
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${TARGET}/api/cron"
+          echo ""
