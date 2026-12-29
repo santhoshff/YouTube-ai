@@ -491,4 +491,23 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- Shorts / Video / Readiness / Selects ---------- */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip.fmt.short { background: var(--hold-bg); color: var(--hold); }
+.chip.fmt.video { background: var(--soft); color: var(--ink); }
+.thumb.short { width: 54px; aspect-ratio: 9 / 16; }
+.edit select, .inline-sel {
+  min-height: 44px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  color: inherit; font: inherit; font-weight: 600; font-size: 14px;
+}
+.edit select { width: 100%; min-height: 48px; }
+.inline-sel { min-height: 44px; }
+.metric-row.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.metric-row.five .metric { padding: 8px 4px; }
+.metric-row.five .metric b { font-size: 14px; }
+.readiness { margin-top: 8px; }
+.topic .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 480px) {
+  .metric-row.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

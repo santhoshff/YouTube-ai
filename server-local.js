@@ -21,7 +21,7 @@ function start(opts) {
     fetch: o.fetch
   });
   const buildRef = { v: o.build || 'b1' };
-  const doors = { '/api/login': app.login, '/api/state': app.state, '/api/act': app.act, '/api/agent': app.agent, '/api/health': app.health, '/api/youtube': app.youtube, '/api/call': app.call, '/api/hook': app.hook };
+  const doors = { '/api/login': app.login, '/api/state': app.state, '/api/act': app.act, '/api/agent': app.agent, '/api/health': app.health, '/api/youtube': app.youtube, '/api/call': app.call, '/api/hook': app.hook, '/api/cron': app.cron };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const door = doors[url.pathname];
