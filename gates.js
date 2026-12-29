@@ -20,10 +20,16 @@
   'use strict';
 
   var MAX_PER_DAY = 2;
+  var MAX_SHORTS_PER_DAY = 3;
+  var MAX_TOTAL_PER_DAY = 5; // 5 uploads/day = 8,000 of YouTube's 10,000 daily quota units
   var QUIET_START = 22;   // quiet from 10 pm ...
   var QUIET_END = 7;      // ... until 7 am
   var MAX_LATE_HOURS = 3; // a slot missed by more than this moves to the next slot
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function formatOf(video) {
+    return video && String(video.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+  }
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
 
@@ -81,6 +87,27 @@
     return n;
   }
 
+  /* Counts uploads that went out or are YouTube-scheduled for the given day, optionally filtered by format. */
+  function usedOnDay(videos, when, format) {
+    var key = dayKey(when);
+    var n = 0;
+    (videos || []).forEach(function (v) {
+      if (format && formatOf(v) !== format) return;
+      if (v.postedAt && dayKey(new Date(v.postedAt)) === key) { n++; return; }
+      if (v.status === 'scheduled' && v.publishAt && dayKey(new Date(v.publishAt)) === key) { n++; return; }
+      if (v.status === 'posting' && v.postingAt && dayKey(new Date(v.postingAt)) === key) { n++; }
+    });
+    return n;
+  }
+
+  function limitsOf(ctx) {
+    var l = (ctx && ctx.limits) || {};
+    var video = Number.isInteger(l.video) && l.video >= 0 ? l.video : MAX_PER_DAY;
+    var short = Number.isInteger(l.short) && l.short >= 0 ? l.short : MAX_SHORTS_PER_DAY;
+    var total = Number.isInteger(l.total) && l.total >= 1 ? l.total : Math.min(6, Math.max(MAX_TOTAL_PER_DAY, video + short));
+    return { video: video, short: short, total: total };
+  }
+
   /* The next time this video's slot (same hour and minute) comes round,
      moved out of quiet hours. Always later than `now`. */
   function nextSlot(scheduledAt, now) {
@@ -112,10 +139,11 @@
   }
 
   /* Check one video against the five gates.
-     ctx = { now: Date, paused: boolean, videos: [all videos] } */
+     ctx = { now: Date, paused: boolean, videos: [all videos], limits?: { video, short, total }, schedule?: boolean } */
   function evaluate(video, ctx) {
     var now = ctx.now || new Date();
     if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
+    if (video.status === 'scheduled') return { ready: false, final: 'scheduled', gates: [], blockers: [] };
     if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
 
     var gates = [];
@@ -131,12 +159,33 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
-    var used = postedToday(ctx.videos, now);
+    var fmt = formatOf(video);
+    var lim = limitsOf(ctx);
+    var targetDay = ctx.schedule && video.scheduledAt && !isNaN(new Date(video.scheduledAt).getTime()) ? new Date(video.scheduledAt) : now;
+    var usedFmt = usedOnDay(ctx.videos, targetDay, fmt);
+    var fmtMax = fmt === 'short' ? lim.short : lim.video;
+    var totalUsed = usedOnDay(ctx.videos, targetDay, null);
+    var limitOk = usedFmt < fmtMax && totalUsed < lim.total;
+    var fmtLabel = fmt === 'short' ? 'Shorts' : 'posts';
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: limitOk,
+      detail: totalUsed >= lim.total
+        ? totalUsed + ' of ' + lim.total + ' total uploads used ' + dayWord(targetDay, now)
+        : usedFmt + ' of ' + fmtMax + ' ' + fmtLabel + ' used ' + dayWord(targetDay, now)
     });
-    var tg = timeGate(video, now);
+    var tg;
+    if (ctx.schedule) {
+      var at = video.scheduledAt ? new Date(video.scheduledAt) : null;
+      var futureOk = at && !isNaN(at.getTime()) && at.getTime() > now.getTime() + 120000;
+      tg = {
+        id: 'time', label: 'Right time', pass: !!futureOk,
+        detail: !at || isNaN(at.getTime()) ? 'No time set'
+          : futureOk ? 'Schedules on YouTube for ' + dayWord(at, now) + ' at ' + clock(at)
+          : 'Slot has arrived — post directly'
+      };
+    } else {
+      tg = timeGate(video, now);
+    }
     gates.push(tg);
     gates.push({
       id: 'running', label: 'Factory running', pass: !ctx.paused,
@@ -218,9 +267,11 @@
   }
 
   return {
-    MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
-    fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
-    postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
+    MAX_PER_DAY: MAX_PER_DAY, MAX_SHORTS_PER_DAY: MAX_SHORTS_PER_DAY, MAX_TOTAL_PER_DAY: MAX_TOTAL_PER_DAY,
+    QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
+    formatOf: formatOf, fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
+    postedToday: postedToday, usedOnDay: usedOnDay, limitsOf: limitsOf,
+    nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,
     clock: clock, dayWord: dayWord, dayKey: dayKey
   };

@@ -285,5 +285,29 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+console.log('Shorts & Video quotas + publishAt schedule mode');
+test('Shorts have their own daily limit separate from long-form videos', function () {
+  var v1 = video({ id: 1, format: 'video', status: 'posted', postedAt: at(9, 0).toISOString() });
+  var v2 = video({ id: 2, format: 'video', status: 'posted', postedAt: at(13, 0).toISOString() });
+  var sh = G.approve(video({ id: 3, format: 'short', scheduledAt: at(19, 0).toISOString() }), at(18, 0));
+  var r = G.evaluate(sh, ctx(at(19, 5), { videos: [v1, v2, sh] }));
+  assert.strictEqual(r.ready, true);
+  assert.strictEqual(gate(r, 'limit').pass, true);
+});
+test('3 Shorts posted/scheduled today blocks a 4th Short, and total cap blocks beyond 5', function () {
+  var s1 = video({ id: 1, format: 'short', status: 'posted', postedAt: at(9, 0).toISOString() });
+  var s2 = video({ id: 2, format: 'short', status: 'scheduled', publishAt: at(12, 0).toISOString() });
+  var s3 = video({ id: 3, format: 'short', status: 'posted', postedAt: at(17, 0).toISOString() });
+  var s4 = G.approve(video({ id: 4, format: 'short', scheduledAt: at(20, 0).toISOString() }), at(18, 0));
+  var r = G.evaluate(s4, ctx(at(20, 5), { videos: [s1, s2, s3, s4] }));
+  assert.strictEqual(r.ready, false);
+  assert.strictEqual(gate(r, 'limit').pass, false);
+});
+test('schedule mode allows future slots when approved and blocks past slots', function () {
+  var future = G.approve(video({ id: 10, format: 'short', scheduledAt: at(20, 0).toISOString() }), at(10, 0));
+  assert.strictEqual(G.evaluate(future, ctx(at(12, 0), { videos: [future], schedule: true })).ready, true);
+  assert.strictEqual(G.evaluate(future, ctx(at(20, 5), { videos: [future], schedule: true })).ready, false);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

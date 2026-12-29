@@ -332,6 +332,51 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.ok && r.value.shorts.length === 1);
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
+  await test('short-format script allows 40-130 words and auto-tags #Shorts caption', async () => {
+    const r = await A.makeApi(opts([{
+      hooks: ['Stop editing slow', 'Save 2 hours now', 'You need this cut'],
+      script: words(55),
+      caption: 'Cut your edit time in half.'
+    }])).script({ topic: 'Fast edits', format: 'short', sourceText: SOURCE_TEXT });
+    assert.ok(r.ok);
+    assert.ok(/#Shorts/.test(r.value.caption));
+    assert.ok(r.value.hookFormula);
+  });
+  await test('title agent picks bestIndex matching highest checkTitle score', async () => {
+    const r = await askTitle([{
+      titles: ['Amazing ultimate captions video', '7 free caption tools for creators', 'Captions guide'],
+      thumbText: 'ONE TAP',
+      thumbnail: 'Clean contrast close-up of phone screen.',
+      description: 'Seven free caption tools tested for speed.'
+    }]);
+    assert.ok(r.ok);
+    assert.strictEqual(r.value.bestIndex, 1);
+  });
+  await test('seo agent adds #Shorts for Short format and passes through pinnedComment', async () => {
+    const r = await A.makeApi(opts([{
+      description: 'Free captions in one tap.',
+      tags: ['free captions', 'subtitles', 'ai video'],
+      queries: ['free captions', 'one tap subtitles', 'ai captions'],
+      pinnedComment: 'Which app do you edit on?'
+    }])).seo({ title: 'Free captions', format: 'short', script: words(40) });
+    assert.ok(r.ok);
+    assert.ok(/#Shorts/.test(r.value.description));
+    assert.strictEqual(r.value.pinnedComment, 'Which app do you edit on?');
+  });
+  await test('computeInsights reports format comparison, top hook formula, engagement, and summaryLine', () => {
+    const vids = [
+      { id: 1, kind: 'g', format: 'short', views: 50000, likes: 3000, comments: 200, hooks: ['97% quit before video 30'] },
+      { id: 2, kind: 'g', format: 'short', views: 40000, likes: 2400, comments: 160, hooks: ['80% miss this setting'] },
+      { id: 3, kind: 'g', format: 'video', views: 5000, likes: 150, comments: 10, title: 'Weekly tips' },
+      { id: 4, kind: 'g', format: 'video', views: 4000, likes: 120, comments: 8, title: 'Channel review' }
+    ];
+    const ins = A.computeInsights(vids);
+    assert.strictEqual(ins.ready, true);
+    assert.ok(ins.formatLesson && ins.formatLesson.format === 'short');
+    assert.ok(ins.topFormula && ins.topFormula.formula === 'The Statistic');
+    assert.ok(ins.avgEngagement > 0.04);
+    assert.ok(/Shorts outperform/.test(ins.summaryLine));
+  });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
