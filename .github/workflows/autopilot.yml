@@ -1,0 +1,33 @@
+name: Autopilot Scheduler
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger Reelworks Autopilot (/api/cron)
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://reelworks-teal.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET repository secret is not set yet. Skipping autopilot trigger."
+            echo "Add CRON_SECRET under Settings > Secrets and variables > Actions to enable 15-minute runs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          TARGET="${PUBLIC_URL%/}/api/cron"
+          BODY=$(curl -sS -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${CRON_SECRET}" --max-time 60 "$TARGET")
+          CODE=$(echo "$BODY" | tail -n1)
+          RESP=$(echo "$BODY" | sed '$d')
+          echo "HTTP $CODE: $RESP"
+          echo "### Autopilot Run (\`$TARGET\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Status: \`HTTP $CODE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Response: \`$RESP\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            exit 1
+          fi

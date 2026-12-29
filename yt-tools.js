@@ -716,6 +716,189 @@
     };
   }
 
+  /* ---------- Shorts helpers & 1M-view viral readiness scorer ---------- */
+
+  function normalizeFormat(f) {
+    return String(f || '').toLowerCase() === 'short' ? 'short' : 'video';
+  }
+
+  function ensureShortsTag(text, maxLen) {
+    var limit = maxLen || 5000;
+    var s = String(text || '').trim();
+    if (/#shorts\b/i.test(s)) return s.slice(0, limit);
+    var suffix = s ? '\n\n#Shorts' : '#Shorts';
+    return (s.slice(0, Math.max(0, limit - suffix.length)).trim() + suffix).slice(0, limit);
+  }
+
+  function hintForVideoUrl(link) {
+    var s = String(link || '').trim();
+    if (!s) return '';
+    if (/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?)/i.test(s)) {
+      return 'Google Drive share links return an HTML page and cannot upload. Use a direct HTTPS .mp4 link (Cloudflare R2, S3, GitHub Release, Vercel Blob, or Supabase Storage).';
+    }
+    if (/^https:\/\/(?:www\.)?dropbox\.com\/.*[?&]dl=0\b/i.test(s)) {
+      return 'Dropbox ?dl=0 links return an HTML preview page. Change ?dl=0 to ?dl=1 or host a direct HTTPS .mp4 file.';
+    }
+    if (/^http:\/\//i.test(s)) {
+      return 'Use an https:// direct .mp4 link (plain http:// links are blocked).';
+    }
+    return '';
+  }
+
+  function wordCountSimple(s) {
+    var t = String(s || '').trim();
+    return t ? t.split(/\s+/).filter(Boolean).length : 0;
+  }
+
+  function countSignificantMatches(title, description, queries) {
+    var head = (String(title || '') + ' ' + String(description || '').split(/\r?\n/).slice(0, 2).join(' ')).toLowerCase();
+    var hits = 0;
+    (queries || []).forEach(function (q) {
+      var words = (String(q || '').toLowerCase().match(/[a-z]{4,}/g) || []);
+      if (!words.length) return;
+      var matched = words.filter(function (w) { return head.indexOf(w) > -1; });
+      if (matched.length >= Math.min(2, words.length)) hits++;
+    });
+    return hits;
+  }
+
+  /* Deterministic 0-100 readiness score before a Short or Video goes to YouTube. */
+  function scoreViralReadiness(video) {
+    var v = video || {};
+    var format = normalizeFormat(v.format);
+    var title = String(v.title || '').trim();
+    var desc = String(v.description || v.caption || '').trim();
+    var caption = String(v.caption || '').trim();
+    var script = String(v.script || '').trim();
+    var thumbText = String(v.thumbText || '').trim();
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var hooks = Array.isArray(v.hooks) ? v.hooks.filter(Boolean) : [];
+    var fixes = [];
+
+    // 1. Hook strength (0-30)
+    var hookPts = 0;
+    var bestHook = null;
+    if (v.hookScores && v.hookScores.length && typeof v.hookScores[0].verdict === 'number') {
+      bestHook = v.hookScores[0];
+    } else if (hooks.length) {
+      bestHook = scoreHooks(hooks)[0];
+    } else if (script) {
+      var firstLine = script.split(/(?<=[.!?])\s+|\r?\n/)[0] || '';
+      if (firstLine) bestHook = scoreHook(firstLine);
+    }
+    if (bestHook) {
+      hookPts = Math.round(Math.max(0, Math.min(100, bestHook.verdict)) * 0.28);
+      if (hooks.length >= 3) hookPts += 2;
+      if (bestHook.verdict < 70) {
+        fixes.push('Strengthen opening hook (' + bestHook.weakest + '): ' + bestHook.fix);
+      }
+    } else {
+      fixes.push('Add a concrete opening hook (under 12 words).');
+    }
+
+    // 2. Title + thumbnail pairing (0-25)
+    var packagingPts = 0;
+    var titleCheck = title ? checkTitle(title, thumbText) : null;
+    if (titleCheck) {
+      packagingPts = Math.round(Math.max(0, Math.min(100, titleCheck.score)) * 0.25);
+      if (titleCheck.issues.length) {
+        fixes.push('Title/thumbnail: ' + titleCheck.issues[0].message);
+      }
+    } else {
+      fixes.push('Write a title under 60 characters.');
+    }
+
+    // 3. SEO & discovery (0-20)
+    var seoPts = 0;
+    if (desc.length >= 100) seoPts += 6;
+    else if (desc.length >= 40) seoPts += 3;
+    else fixes.push('Expand description with search keywords in the first 2 lines.');
+
+    if (tags.length >= 5) seoPts += 6;
+    else if (tags.length >= 3) seoPts += 4;
+    else fixes.push('Add 5 to 15 disambiguating YouTube tags.');
+
+    var queries = Array.isArray(v.seoQueries) ? v.seoQueries : [];
+    if (queries.length) {
+      var matched = countSignificantMatches(title, desc, queries);
+      seoPts += Math.round((matched / queries.length) * 5);
+      if (matched < queries.length) {
+        fixes.push('Match target search queries in the title and first 2 lines of the description.');
+      }
+    } else if (title && desc.length >= 80) {
+      seoPts += 3;
+    }
+
+    if (format === 'short') {
+      if (/#shorts\b/i.test(title + ' ' + desc)) seoPts += 3;
+      else fixes.push('Include #Shorts in the description for Shorts indexing.');
+    } else {
+      if (/(?:^|\n)0:00\s+/m.test(desc)) seoPts += 3;
+      else if (desc.length >= 150) seoPts += 1;
+      else fixes.push('Add YouTube chapters starting at 0:00 for longer videos.');
+    }
+    seoPts = Math.min(20, seoPts);
+
+    // 4. Format fit (0-15)
+    var formatPts = 0;
+    var wc = wordCountSimple(script);
+    if (format === 'short') {
+      if (wc >= 20 && wc <= 85) formatPts += 7;
+      else if (wc >= 15 && wc <= 140) formatPts += 4;
+      else fixes.push('Aim for a tight 25 to 60 word script (20-55 seconds) for Shorts.');
+
+      var tw = wordCountSimple(thumbText);
+      if (tw >= 1 && tw <= 3) formatPts += 4;
+      else fixes.push('Add 1 to 3 words of thumbnail overlay text.');
+
+      if (caption.length > 0 && caption.length <= 300) formatPts += 4;
+      else fixes.push('Keep the Short caption under 300 characters.');
+    } else {
+      if (wc >= 90 && wc <= 2500) formatPts += 7;
+      else if (wc >= 40) formatPts += 4;
+      else fixes.push('Write a full script (90+ words) before packaging.');
+
+      if (String(v.thumbnail || '').trim()) formatPts += 4;
+      else fixes.push('Add a thumbnail visual brief describing contrast and focal point.');
+
+      var vtw = wordCountSimple(thumbText);
+      if (vtw >= 1 && vtw <= 3) formatPts += 4;
+      else if (caption.length > 0) formatPts += 2;
+      else fixes.push('Add 1 to 3 words of thumbnail text that complements the title.');
+    }
+    formatPts = Math.min(15, formatPts);
+
+    // 5. Source & accuracy (0-10)
+    var accuracyPts = 0;
+    if (!v.needsCheck && !/\[CHECK\]/.test(script)) accuracyPts += 6;
+    else fixes.unshift('Verify or remove [CHECK] numbers before posting.');
+
+    var hasSources = Array.isArray(v.urls) && v.urls.length > 0;
+    if (hasSources || v.manual || v.parentId) accuracyPts += 4;
+    else fixes.push('Link verified source URLs so claims stay factual.');
+
+    var urlHint = hintForVideoUrl(v.file);
+    if (urlHint) fixes.unshift(urlHint);
+
+    var score = Math.max(0, Math.min(100, hookPts + packagingPts + seoPts + formatPts + accuracyPts));
+    var band = score >= 80 ? 'VIRAL READY' : score >= 65 ? 'STRONG' : score >= 45 ? 'POLISH' : 'WEAK';
+
+    return {
+      score: score,
+      band: band,
+      ready: score >= 75 && !urlHint,
+      format: format,
+      breakdown: {
+        hook: hookPts,
+        packaging: packagingPts,
+        seo: seoPts,
+        formatFit: formatPts,
+        accuracy: accuracyPts
+      },
+      fixes: fixes.slice(0, 5)
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -726,6 +909,10 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    normalizeFormat: normalizeFormat,
+    ensureShortsTag: ensureShortsTag,
+    hintForVideoUrl: hintForVideoUrl,
+    scoreViralReadiness: scoreViralReadiness
   };
 });

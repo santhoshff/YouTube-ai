@@ -116,6 +116,7 @@
   function evaluate(video, ctx) {
     var now = ctx.now || new Date();
     if (video.status === 'posted') return { ready: false, final: 'posted', gates: [], blockers: [] };
+    if (video.status === 'scheduled') return { ready: false, final: 'scheduled', gates: [], blockers: [] };
     if (video.status === 'stopped') return { ready: false, final: 'stopped', gates: [], blockers: [] };
 
     var gates = [];
@@ -131,10 +132,12 @@
         : hasOk ? 'Changed after your OK. Approve again.'
         : 'Needs your OK first'
     });
-    var used = postedToday(ctx.videos, now);
+    var used = (ctx && typeof ctx.usedToday === 'number') ? ctx.usedToday : postedToday(ctx.videos, now);
+    var limit = (ctx && Number.isInteger(ctx.maxPerDay) && ctx.maxPerDay > 0) ? ctx.maxPerDay : MAX_PER_DAY;
+    var fmtLabel = (ctx && ctx.format === 'short') ? 'Shorts' : (ctx && ctx.format === 'video') ? 'videos' : 'posts';
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < limit,
+      detail: used + ' of ' + limit + ' ' + fmtLabel + ' used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);

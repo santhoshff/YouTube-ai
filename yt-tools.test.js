@@ -107,5 +107,49 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+console.log('Shorts helpers & 1M-view viral readiness');
+test('ensureShortsTag appends #Shorts once and preserves limit', () => {
+  assert.strictEqual(T.ensureShortsTag('Quick tip'), 'Quick tip\n\n#Shorts');
+  assert.strictEqual(T.ensureShortsTag('Quick tip #shorts'), 'Quick tip #shorts');
+  assert.ok(T.ensureShortsTag('a'.repeat(5000), 100).endsWith('#Shorts'));
+});
+
+test('hintForVideoUrl flags non-direct Google Drive, Dropbox, and http links', () => {
+  assert.ok(/Google Drive/.test(T.hintForVideoUrl('https://drive.google.com/file/d/abc123/view')));
+  assert.ok(/Dropbox/.test(T.hintForVideoUrl('https://www.dropbox.com/s/xyz/clip.mp4?dl=0')));
+  assert.ok(/https:\/\//.test(T.hintForVideoUrl('http://cdn.example.com/a.mp4')));
+  assert.strictEqual(T.hintForVideoUrl('https://cdn.example.com/a.mp4'), '');
+});
+
+test('scoreViralReadiness scores packaged Short above bare unverified draft', () => {
+  const strong = T.scoreViralReadiness({
+    format: 'short',
+    title: '7 ways I cut editing time in half',
+    thumbText: 'ZERO EFFORT',
+    caption: 'Cut your editing time using free presets right now.',
+    description: 'Learn 7 ways I cut editing time in half on your phone with free presets and shortcuts. #Shorts',
+    tags: ['editing', 'shorts', 'ai tools', 'youtube tips', 'presets'],
+    seoQueries: ['cut editing time', 'free presets phone'],
+    hooks: ['97% of creators waste 4 hours editing. Fix this.', 'Stop paying for editors today.', 'Here is the free preset workflow.'],
+    script: '97% of creators waste 4 hours editing every week. Stop using manual cuts. Open presets, save your audio chain, apply one shortcut, and export vertical 9:16 in minutes without extra apps.',
+    file: 'https://cdn.example.com/short-1.mp4',
+    urls: ['https://example.com/src']
+  });
+  const weak = T.scoreViralReadiness({
+    format: 'short',
+    title: 'AMAZING VIDEO',
+    caption: 'Check it out',
+    script: 'Hi [CHECK]',
+    needsCheck: true,
+    file: 'https://drive.google.com/file/d/abc/view'
+  });
+  assert.ok(strong.score >= 75, 'expected strong >= 75, got ' + strong.score);
+  assert.strictEqual(strong.ready, true);
+  assert.ok(weak.score < strong.score);
+  assert.strictEqual(weak.ready, false);
+  assert.ok(weak.fixes.some(f => /Google Drive/.test(f)));
+  assert.ok(weak.fixes.some(f => /\[CHECK\]/.test(f)));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
