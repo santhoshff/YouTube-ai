@@ -20,10 +20,18 @@
   'use strict';
 
   var MAX_PER_DAY = 2;
+  var MIN_PER_DAY = 1;
+  var HARD_MAX_PER_DAY = 6; // aligns with default YouTube Data API v3 quota (~1,600 units per upload)
   var QUIET_START = 22;   // quiet from 10 pm ...
   var QUIET_END = 7;      // ... until 7 am
   var MAX_LATE_HOURS = 3; // a slot missed by more than this moves to the next slot
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function effectiveMaxPerDay(n) {
+    var v = Number(n);
+    if (!Number.isInteger(v)) return MAX_PER_DAY;
+    return Math.min(HARD_MAX_PER_DAY, Math.max(MIN_PER_DAY, v));
+  }
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
 
@@ -132,9 +140,10 @@
         : 'Needs your OK first'
     });
     var used = postedToday(ctx.videos, now);
+    var maxToday = effectiveMaxPerDay(ctx.maxPerDay);
     gates.push({
-      id: 'limit', label: 'Daily limit', pass: used < MAX_PER_DAY,
-      detail: used + ' of ' + MAX_PER_DAY + ' posts used today'
+      id: 'limit', label: 'Daily limit', pass: used < maxToday,
+      detail: used + ' of ' + maxToday + ' posts used today'
     });
     var tg = timeGate(video, now);
     gates.push(tg);
@@ -218,7 +227,9 @@
   }
 
   return {
-    MAX_PER_DAY: MAX_PER_DAY, QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
+    MAX_PER_DAY: MAX_PER_DAY, MIN_PER_DAY: MIN_PER_DAY, HARD_MAX_PER_DAY: HARD_MAX_PER_DAY,
+    QUIET_START: QUIET_START, QUIET_END: QUIET_END, MAX_LATE_HOURS: MAX_LATE_HOURS,
+    effectiveMaxPerDay: effectiveMaxPerDay,
     fingerprint: fingerprint, isComplete: isComplete, isQuietHour: isQuietHour,
     postedToday: postedToday, nextSlot: nextSlot, evaluate: evaluate, rollSlot: rollSlot,
     approve: approve, parseCommand: parseCommand, applyCommand: applyCommand,

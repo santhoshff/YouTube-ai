@@ -375,9 +375,12 @@ const seo = {
 const shorts = {
   temperature: 0.7,
   system:
-    'You find self-contained vertical YouTube Shorts inside a longer video script or transcript. ' +
-    'Each Short needs a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), a tight 25 to 60 word spoken script, a visual note [ON SCREEN: ...], and a 1 to 3 word thumbnail text. ' +
-    'Answer with JSON only: {"shorts":[{"hook":string,"script":string,"thumbText":string}]}. Give 1 to 3 Shorts.',
+    'You find self-contained vertical YouTube Shorts (9:16, 20-55 seconds) inside a longer video script or transcript. ' +
+    'Each Short must survive without context, open on a fresh spoken first-line hook (12 words or fewer, never starting with "So as I was saying"), ' +
+    'have a tight 25 to 60 word spoken script, a 1 to 3 word thumbnail text ("thumbText"), different 1 to 4 word opening text ("onScreenText"), ' +
+    'a "title" under 60 characters with a concrete detail, a "loopLine" (final line that bridges back to the hook for repeat views), ' +
+    'a "framing" note for 9:16 crop, and a short "caption" including #Shorts. ' +
+    'Answer with JSON only: {"shorts":[{"title":string,"hook":string,"onScreenText":string,"script":string,"loopLine":string,"framing":string,"caption":string,"thumbText":string}]}. Give 1 to 3 Shorts.',
   prompt(input) {
     return 'Topic: ' + input.topic + '\n' +
       formatVoice(input.voice) +
@@ -391,11 +394,20 @@ const shorts = {
       const hook = String((item && item.hook) || '').trim();
       const body = String((item && item.script) || '').trim();
       const thumbText = String((item && item.thumbText) || '').trim().slice(0, 40);
+      const title = String((item && item.title) || hook).trim().slice(0, 70);
+      const onScreenText = String((item && item.onScreenText) || '').trim().slice(0, 40);
+      const loopLine = String((item && item.loopLine) || '').trim().slice(0, 160);
+      const framing = String((item && item.framing) || '').trim().slice(0, 140);
+      const captionRaw = String((item && item.caption) || hook).trim().slice(0, 290);
+      const caption = ytTools.ensureShortsHashtag(captionRaw).slice(0, 300);
       if (!hook) errors.push('Short ' + (i + 1) + ' needs a hook.');
       if (wordCount(hook) > 12) errors.push('Short ' + (i + 1) + ' hook has more than 12 words.');
       if (wordCount(body) < 15) errors.push('Short ' + (i + 1) + ' script is too short.');
       if (!thumbText) errors.push('Short ' + (i + 1) + ' needs thumbText.');
-      return { hook, script: body, thumbText, hookScore: ytTools.scoreHook(hook) };
+      return {
+        title, hook, onScreenText, script: body, loopLine, framing, caption, thumbText,
+        hookScore: ytTools.scoreHook(hook)
+      };
     });
     if (errors.length) return { ok: false, errors };
     return { ok: true, value: { shorts: items } };
@@ -404,10 +416,11 @@ const shorts = {
 
 /* ---------- insights (SEO agent's numbers, no model needed) ---------- */
 
-/* videos: [{id, kind, views, postedAt}] with views counted at the same age.
+/* videos: [{id, kind, format, views, postedAt}] with views counted at the same age.
    Returns each video as a multiple of the channel average, and a lesson only when
    3 or more videos of one kind average 1.5x or more. Best hour needs the last 10 videos. */
-function computeInsights(videos) {
+function computeInsights(videos, targetViews) {
+  const target = Number.isFinite(Number(targetViews)) && Number(targetViews) >= 1000 ? Number(targetViews) : 1000000;
   const list = (videos || []).filter(v => Number.isFinite(v.views) && v.views >= 0);
   if (list.length < 3) return { ready: false, reason: 'Needs at least 3 posted videos.' };
   const avg = list.reduce((s, v) => s + v.views, 0) / list.length;
@@ -425,6 +438,20 @@ function computeInsights(videos) {
   });
   const lesson = best && best.mean >= 1.5 ? best : null;
 
+  const byFormat = { short: [], video: [] };
+  rows.forEach(r => {
+    const fmt = (r.format === 'short' || r.kind === 'short') ? 'short' : 'video';
+    byFormat[fmt].push(r.views);
+  });
+  const formatStats = {
+    short: { count: byFormat.short.length, avg: byFormat.short.length ? byFormat.short.reduce((a, b) => a + b, 0) / byFormat.short.length : 0 },
+    video: { count: byFormat.video.length, avg: byFormat.video.length ? byFormat.video.reduce((a, b) => a + b, 0) / byFormat.video.length : 0 }
+  };
+  let bestFormat = null;
+  if (formatStats.short.count >= 2 && formatStats.video.count >= 2) {
+    bestFormat = formatStats.short.avg >= formatStats.video.avg ? 'short' : 'video';
+  }
+
   const recent = rows.filter(r => r.postedAt).sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt)).slice(0, 10);
   let bestHour = null;
   if (recent.length >= 10) {
@@ -436,7 +463,17 @@ function computeInsights(videos) {
       if (a.length >= 2 && (!bestHour || mean > bestHour.mean)) bestHour = { hour: Number(h), mean, count: a.length };
     });
   }
-  return { ready: true, average: avg, rows, lesson, bestHour };
+
+  const topViews = Math.max.apply(null, list.map(v => v.views));
+  const hitCount = list.filter(v => v.views >= target).length;
+  const goal = {
+    target,
+    hitCount,
+    topViews,
+    avgViews: Math.round(avg),
+    progressPct: Math.min(100, Math.round((topViews / target) * 1000) / 10)
+  };
+  return { ready: true, average: avg, rows, lesson, bestHour, formatStats, bestFormat, goal };
 }
 
 /* ---------- the whole thing, one call each ---------- */

@@ -285,5 +285,22 @@ test('a null command changes nothing', function () {
   assert.strictEqual(JSON.stringify(r.state), JSON.stringify(s));
 });
 
+test('effectiveMaxPerDay clamps between 1 and 6 and defaults to 2', function () {
+  assert.strictEqual(G.effectiveMaxPerDay(undefined), 2);
+  assert.strictEqual(G.effectiveMaxPerDay(0), 1);
+  assert.strictEqual(G.effectiveMaxPerDay(4), 4);
+  assert.strictEqual(G.effectiveMaxPerDay(99), 6);
+  assert.strictEqual(G.effectiveMaxPerDay('bad'), 2);
+});
+test('ctx.maxPerDay raises Gate 3 limit cleanly', function () {
+  var v = G.approve(video(), at(10, 0));
+  var posted = [
+    { postedAt: at(9, 0).toISOString() },
+    { postedAt: at(12, 0).toISOString() }
+  ];
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: posted })).ready, false);
+  assert.strictEqual(G.evaluate(v, ctx(at(19, 5), { videos: posted, maxPerDay: 4 })).ready, true);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

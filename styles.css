@@ -491,4 +491,13 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+/* ---------- shorts, readiness, posted stats, growth settings ---------- */
+.chip.fmt-short { background: var(--hold-bg); color: var(--hold); font-size: 11px; padding: 2px 8px; }
+.chip.fmt-video { background: var(--soft); color: var(--ink-2); font-size: 11px; padding: 2px 8px; }
+.thumb.vertical { width: 52px; aspect-ratio: 9 / 16; }
+.readiness summary { flex-wrap: wrap; gap: 6px; }
+.posted-item { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.posted-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.yt-link { color: var(--focus); font-weight: 600; text-underline-offset: 2px; }
+.check-row { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 14px; cursor: pointer; }
+.check-row input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; accent-color: var(--ink); flex: none; }

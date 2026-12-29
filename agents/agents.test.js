@@ -327,10 +327,40 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
   });
   await test('shorts agent extracts scored Shorts', async () => {
     const r = await A.makeApi(opts([{
-      shorts: [{ hook: 'Stop paying for captions when this tool is free.', script: words(25), thumbText: 'ZERO COST' }]
+      shorts: [{
+        title: 'Free captions in 1 tap',
+        hook: 'Stop paying for captions when this tool is free.',
+        onScreenText: 'ZERO COST',
+        script: words(25),
+        loopLine: 'And that is why you stop paying.',
+        framing: 'Center face inside 9:16 crop.',
+        caption: 'Save this free tool',
+        thumbText: 'ZERO COST'
+      }]
     }])).shorts({ topic: 'Free captions', script: words(60) });
     assert.ok(r.ok && r.value.shorts.length === 1);
-    assert.ok(r.value.shorts[0].hookScore.verdict > 0);
+    const sh = r.value.shorts[0];
+    assert.ok(sh.hookScore.verdict > 0);
+    assert.strictEqual(sh.title, 'Free captions in 1 tap');
+    assert.strictEqual(sh.onScreenText, 'ZERO COST');
+    assert.ok(/#Shorts/i.test(sh.caption));
+    assert.ok(/stop paying/i.test(sh.loopLine));
+  });
+  await test('computeInsights reports bestFormat and 1M-view target progress', () => {
+    const mix = [
+      { id: 1, format: 'short', kind: 'short', views: 250000 },
+      { id: 2, format: 'short', kind: 'short', views: 350000 },
+      { id: 3, format: 'video', kind: 'tutorial', views: 40000 },
+      { id: 4, format: 'video', kind: 'tutorial', views: 60000 }
+    ];
+    const ins = A.computeInsights(mix, 1000000);
+    assert.strictEqual(ins.bestFormat, 'short');
+    assert.strictEqual(ins.formatStats.short.avg, 300000);
+    assert.strictEqual(ins.formatStats.video.avg, 50000);
+    assert.strictEqual(ins.goal.target, 1000000);
+    assert.strictEqual(ins.goal.topViews, 350000);
+    assert.strictEqual(ins.goal.progressPct, 35);
+    assert.strictEqual(ins.goal.hitCount, 0);
   });
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
