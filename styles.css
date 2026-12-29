@@ -491,4 +491,13 @@ main.enter > *:nth-child(n+6) { animation-delay: .25s; }
 .call-btn-stop { background: #cf3a2f; border-color: #cf3a2f; color: #fff; }
 .call-btn-ghost { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .2); color: #fff; }
 
-
+.edit select {
+  width: 100%; min-width: 0; min-height: 48px; padding: 0 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+}
+.check-row { display: flex; gap: 10px; align-items: center; font-weight: 600; font-size: 14px; }
+.check-row input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; flex: none; }
+.yt-link { color: var(--focus); text-underline-offset: 2px; font-weight: 600; font-size: 13.5px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.goal-bar { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; margin-top: 6px; }
+.goal-bar i { display: block; height: 100%; background: var(--go-lamp); border-radius: 4px; }

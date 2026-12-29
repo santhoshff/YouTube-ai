@@ -333,6 +333,31 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
 
+  await test('script agent supports long-form format and includes goalNote', async () => {
+    const log = [];
+    const r = await A.makeApi(opts([{
+      hooks: ['Stop editing manually today.', 'Why 90% waste 4 hours?', '3 tools save you hours.'],
+      script: words(260),
+      caption: 'Full breakdown below.'
+    }], log)).script({ topic: 'Editing tools', format: 'video', sourceText: 'tools', goalNote: 'Target 1,000,000 views.' });
+    assert.ok(r.ok);
+    const promptText = JSON.parse(log[0].init.body).contents[0].parts[0].text;
+    assert.ok(/Long-form YouTube Video/.test(promptText));
+    assert.ok(/Target 1,000,000 views/.test(promptText));
+  });
+  await test('computeInsights reports byFormat averages and bestFormula', async () => {
+    const ins = A.computeInsights([
+      { id: 1, kind: 'a', format: 'short', title: '97% quit before video 30', views: 50000 },
+      { id: 2, kind: 'a', format: 'short', title: '80% miss this setting', views: 40000 },
+      { id: 3, kind: 'b', format: 'video', title: 'Plain vlog update', views: 5000 },
+      { id: 4, kind: 'b', format: 'video', title: 'Weekly desk tour', views: 5000 }
+    ]);
+    assert.strictEqual(ins.ready, true);
+    assert.strictEqual(ins.byFormat.short.avgViews, 45000);
+    assert.strictEqual(ins.byFormat.video.avgViews, 5000);
+    assert.ok(ins.bestFormula && ins.bestFormula.formula === 'The Statistic');
+  });
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();
