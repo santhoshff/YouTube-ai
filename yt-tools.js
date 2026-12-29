@@ -716,6 +716,159 @@
     };
   }
 
+  /* ---------- 7. Shorts Metadata & 1M-View Readiness ---------- */
+
+  function cleanClip(s, n) {
+    return String(s == null ? '' : s).replace(/[<>]/g, '').trim().slice(0, n);
+  }
+
+  function ensureShortsMeta(meta) {
+    var m = meta || {};
+    var format = String(m.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+    var title = cleanClip(m.title, 100);
+    var desc = cleanClip(m.description, 5000);
+    var rawTags = Array.isArray(m.tags) ? m.tags : [];
+    var seen = {};
+    var tags = [];
+    rawTags.forEach(function (t) {
+      var c = cleanClip(t, 30);
+      var k = c.toLowerCase();
+      if (!c || seen[k]) return;
+      seen[k] = true;
+      tags.push(c);
+    });
+
+    if (format === 'short') {
+      if (!/#shorts\b/i.test(title) && !/#shorts\b/i.test(desc)) {
+        var suffix = desc ? '\n\n#Shorts' : '#Shorts';
+        desc = (desc.slice(0, 5000 - suffix.length) + suffix).trim();
+      }
+      ['Shorts', 'YouTube Shorts'].forEach(function (t) {
+        var k = t.toLowerCase();
+        if (!seen[k] && tags.length < 15) {
+          seen[k] = true;
+          tags.push(t);
+        }
+      });
+    }
+
+    return { format: format, title: title, description: desc, tags: tags.slice(0, 15) };
+  }
+
+  function wordCountPlain(s) {
+    return String(s || '').trim().split(/\s+/).filter(Boolean).length;
+  }
+
+  function scoreReadiness(video) {
+    var v = video || {};
+    var format = String(v.format || '').toLowerCase() === 'short' ? 'short' : 'video';
+    var fixes = [];
+
+    // 1. Hook strength (30 pts)
+    var bestHook = null;
+    if (Array.isArray(v.hookScores) && v.hookScores.length && Number.isFinite(v.hookScores[0].verdict)) {
+      bestHook = v.hookScores[0];
+    } else if (Array.isArray(v.hooks) && v.hooks.length) {
+      bestHook = scoreHooks(v.hooks)[0];
+    } else if (String(v.script || '').trim()) {
+      var firstSent = String(v.script).trim().split(/(?<=[.!?])\s+/)[0];
+      bestHook = scoreHook(firstSent);
+    }
+    var hookPts = bestHook ? Math.round(clamp(bestHook.verdict, 0, 100) * 0.30) : 0;
+    if (!bestHook) fixes.push('Write a punchy opening hook.');
+    else if (bestHook.verdict < 70) fixes.push('Hook (' + bestHook.verdict + '/100): ' + bestHook.fix + '.');
+
+    // 2. Title + Thumbnail pairing (25 pts)
+    var titleStr = String(v.title || '').trim();
+    var tCheck = titleStr ? checkTitle(titleStr, v.thumbText || '') : null;
+    var packPts = tCheck ? Math.round(clamp(tCheck.score, 0, 100) * 0.25) : 0;
+    if (!tCheck) fixes.push('Add a clear title.');
+    else if (tCheck.score < 75 && tCheck.issues.length) fixes.push('Packaging: ' + tCheck.issues[0].message);
+
+    // 3. Format readiness (15 pts)
+    var words = wordCountPlain(v.script);
+    var desc = String(v.description || '').trim();
+    var fmtPts = 0;
+    if (format === 'short') {
+      var hasShortsTag = /#shorts\b/i.test(titleStr + ' ' + desc + ' ' + String(v.caption || '')) ||
+        (Array.isArray(v.tags) && v.tags.some(function (t) { return /^shorts$/i.test(String(t).trim()); }));
+      if (hasShortsTag) fmtPts += 5;
+      else fixes.push('Add #Shorts to description or tags for the Shorts shelf.');
+      if (words >= 20 && words <= 145) fmtPts += 5;
+      else fixes.push(words < 20 ? 'Add a tight 25-140 word spoken Short script.' : 'Tighten Short script under 145 words for stronger loop retention.');
+      if (String(v.thumbText || '').trim()) fmtPts += 5;
+      else fixes.push('Add 1-3 word overlay/thumbnail text.');
+    } else {
+      if (words >= 90) fmtPts += 5;
+      else fixes.push('Expand script to 90+ words for full video structure.');
+      if (desc.length >= 80) fmtPts += 5;
+      else fixes.push('Write an 80+ character search-ready description.');
+      if (/(^|\n)\s*0?0:00\b/.test(desc) || String(v.thumbnail || '').trim()) fmtPts += 5;
+      else fixes.push('Add chapters (starting at 0:00) or a thumbnail brief.');
+    }
+
+    // 4. SEO & search alignment (15 pts)
+    var seoPts = 0;
+    var tags = Array.isArray(v.tags) ? v.tags.filter(Boolean) : [];
+    var snippet = desc.split(/\r?\n/).slice(0, 2).join(' ').trim();
+    if (snippet.length >= 40) seoPts += 5;
+    else fixes.push('Put the main keyword promise in the first 2 lines of the description.');
+    if (tags.length >= 3 && tags.length <= 15) seoPts += 5;
+    else fixes.push('Add 3 to 15 disambiguating tags.');
+    if (Array.isArray(v.queryChecks) && v.queryChecks.length) {
+      var matched = v.queryChecks.filter(function (q) { return q && q.matched; }).length;
+      seoPts += Math.round((matched / v.queryChecks.length) * 5);
+      if (matched < v.queryChecks.length) fixes.push('Align title/description head with all target search queries.');
+    } else if (tags.length >= 3 && snippet.length >= 40) {
+      seoPts += 3;
+    }
+
+    // 5. Facts & upload safety (15 pts)
+    var safePts = 0;
+    if (!v.needsCheck && !/\[CHECK\]/.test(String(v.script || ''))) safePts += 5;
+    else fixes.push('Verify or remove [CHECK] numbers in the script.');
+    if (String(v.caption || '').trim()) safePts += 5;
+    else fixes.push('Add a caption before publishing.');
+    if (/^https:\/\//i.test(String(v.file || '').trim())) safePts += 5;
+    else fixes.push('Attach a direct https:// .mp4 video link.');
+
+    var score = clamp(hookPts + packPts + fmtPts + seoPts + safePts, 0, 100);
+    var grade = score >= 80 ? 'READY' : score >= 60 ? 'ALMOST' : 'FIX';
+    return {
+      score: score,
+      grade: grade,
+      format: format,
+      parts: { hook: hookPts, packaging: packPts, format: fmtPts, seo: seoPts, safety: safePts },
+      fixes: fixes.slice(0, 4)
+    };
+  }
+
+  function formatCompact(n) {
+    var num = Number(n) || 0;
+    if (num >= 1000000) return (num / 1000000).toFixed(num >= 10000000 ? 1 : 2).replace(/\.?0+$/, '') + 'M';
+    if (num >= 1000) return (num / 1000).toFixed(num >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+    return String(Math.round(num));
+  }
+
+  function millionProgress(video, targetViews, now) {
+    var target = Number(targetViews) > 0 ? Math.round(Number(targetViews)) : 1000000;
+    var views = Math.max(0, Number(video && video.views) || 0);
+    var pct = Math.min(100, Math.round((views / target) * 1000) / 10);
+    var remaining = Math.max(0, target - views);
+    var refMs = (now instanceof Date ? now.getTime() : now ? new Date(now).getTime() : Date.now());
+    var pubAt = video && (video.postedAt || video.publishAt) ? new Date(video.postedAt || video.publishAt).getTime() : NaN;
+    var hoursLive = Number.isFinite(pubAt) ? Math.max(0.25, (refMs - pubAt) / 3600000) : null;
+    var viewsPerHour = hoursLive ? Math.round(views / hoursLive) : null;
+    return {
+      views: views,
+      target: target,
+      pct: pct,
+      reached: views >= target,
+      remaining: remaining,
+      viewsPerHour: viewsPerHour
+    };
+  }
+
   return {
     HOOK_FORMULAS: HOOK_FORMULAS,
     scoreHook: scoreHook,
@@ -726,6 +879,10 @@
     analyzeDeadAir: analyzeDeadAir,
     generateChapters: generateChapters,
     analyzeRetention: analyzeRetention,
-    analyzeOutliers: analyzeOutliers
+    analyzeOutliers: analyzeOutliers,
+    ensureShortsMeta: ensureShortsMeta,
+    scoreReadiness: scoreReadiness,
+    formatCompact: formatCompact,
+    millionProgress: millionProgress
   };
 });

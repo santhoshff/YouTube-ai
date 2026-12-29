@@ -333,6 +333,26 @@ const opts = (answers, log) => ({ apiKey: KEY, fetchImpl: fake(answers, log), sl
     assert.ok(r.value.shorts[0].hookScore.verdict > 0);
   });
 
+  await test('script agent accepts 80-word Short script and sends format hint', async () => {
+    const log = [];
+    const shortObj = Object.assign(goodScript(), { script: words(80) });
+    const r = await A.makeApi(opts([shortObj], log)).script({
+      topic: 'Free captions', format: 'short', sourceText: SOURCE_TEXT
+    });
+    assert.ok(r.ok);
+    assert.ok(/YouTube Short/.test(JSON.parse(log[0].init.body).contents[0].parts[0].text));
+  });
+  await test('seo agent passes Short format hint in prompt', async () => {
+    const log = [];
+    const r = await A.makeApi(opts([{
+      description: 'Free captions on your phone.\n#Shorts',
+      tags: ['ai tools', 'Shorts', 'captions'],
+      queries: ['free captions', 'ai captions', 'youtube shorts']
+    }], log)).seo({ title: 'Free captions', format: 'short', script: words(40) });
+    assert.ok(r.ok);
+    assert.ok(/YouTube Short/.test(JSON.parse(log[0].init.body).contents[0].parts[0].text));
+  });
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })();

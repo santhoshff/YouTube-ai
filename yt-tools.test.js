@@ -107,5 +107,50 @@ test('outliers skips thin channels (<4) and ranks by own-channel median', () => 
   assert.ok(r.outliers[0].multiple > 4);
 });
 
+test('ensureShortsMeta appends #Shorts and Shorts tags only for Shorts', () => {
+  const s = T.ensureShortsMeta({ format: 'short', title: 'Top 3 AI Tools', description: 'Save time fast.', tags: ['ai', 'AI'] });
+  assert.strictEqual(s.format, 'short');
+  assert.ok(/#Shorts\b/.test(s.description));
+  assert.deepStrictEqual(s.tags, ['ai', 'Shorts', 'YouTube Shorts']);
+  const v = T.ensureShortsMeta({ format: 'video', title: 'Long Guide', description: 'Full guide.', tags: ['guide'] });
+  assert.strictEqual(v.format, 'video');
+  assert.strictEqual(v.description, 'Full guide.');
+  assert.deepStrictEqual(v.tags, ['guide']);
+});
+
+test('scoreReadiness ranks complete Shorts above bare drafts and lists fixes', () => {
+  const strong = T.scoreReadiness({
+    format: 'short',
+    title: '3 free AI tools that save 5 hours weekly',
+    thumbText: 'STOP PAYING',
+    hooks: ['If you spend 5 hours editing, stop doing this right now.'],
+    script: Array.from({ length: 45 }, () => 'word').join(' '),
+    caption: 'Save 5 hours every week with these tools #Shorts',
+    description: 'Discover 3 free AI tools that cut editing time in half for creators.\n\n#Shorts',
+    tags: ['ai tools', 'Shorts', 'YouTube Shorts'],
+    queryChecks: [{ query: 'free ai tools', matched: true }],
+    file: 'https://files.example.com/short.mp4',
+    needsCheck: false
+  });
+  const bare = T.scoreReadiness({ format: 'short', title: 'My video' });
+  assert.ok(strong.score >= 80 && strong.grade === 'READY', 'got ' + strong.score);
+  assert.ok(bare.score < 50 && bare.grade === 'FIX' && bare.fixes.length > 0);
+});
+
+test('formatCompact and millionProgress compute accurate 1M target stats', () => {
+  assert.strictEqual(T.formatCompact(950), '950');
+  assert.strictEqual(T.formatCompact(42500), '42.5K');
+  assert.strictEqual(T.formatCompact(1250000), '1.25M');
+  const now = new Date('2026-12-20T12:00:00.000Z');
+  const p = T.millionProgress({ views: 250000, postedAt: '2026-12-20T02:00:00.000Z' }, 1000000, now);
+  assert.strictEqual(p.pct, 25);
+  assert.strictEqual(p.reached, false);
+  assert.strictEqual(p.remaining, 750000);
+  assert.strictEqual(p.viewsPerHour, 25000);
+  const done = T.millionProgress({ views: 1500000 }, 1000000, now);
+  assert.strictEqual(done.pct, 100);
+  assert.strictEqual(done.reached, true);
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
