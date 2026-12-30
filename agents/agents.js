@@ -252,7 +252,7 @@ const script = {
     'Use these hook formulas (pick 5 distinct ones): ' + formatFormulaNames() + '. ' +
     'Answer with JSON only: {"hooks":[string,string,string,string,string],"script":string,"caption":string}. ' +
     'Give 5 distinct hooks (at least 3, at most 5), each 12 words or fewer, concrete and specific with "you" early when natural. ' +
-    '"script" is 90 to 170 words, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
+    '"script" is 40 to 140 words for Shorts or 90 to 170 words for Videos, marks visual beats with [ON SCREEN: ...] when helpful, and works after any of the hooks. "caption" is under 300 characters.',
   prompt(input) {
     var fmt = String(input.format || '').toLowerCase() === 'short' ? 'short' : 'video';
     var fmtNote = fmt === 'short'

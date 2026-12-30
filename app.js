@@ -383,7 +383,7 @@
     var held = state.videos.filter(function (v) { return v.status === 'posted' && v.heldPrivate; });
     if (held.length) {
       h += '<section class="section"><h2>Held private by YouTube</h2><div class="banner stop" role="status">' +
-        plural(held.length, 'video is', 'videos are') + ' still private after its publish time. Open YouTube Studio to switch visibility to Public (unaudited Google API projects lock uploads to private).' +
+        plural(held.length, 'video is', 'videos are') + ' still private 15+ min after its publish time. Open YouTube Studio to switch visibility to Public.' +
         '</div></section>';
     }
 
@@ -440,7 +440,7 @@
       '<div class="chip-row" style="margin-top:10px">' +
         '<span class="chip ' + (autoSched ? 'go' : '') + '">Auto-schedule: ' + (autoSched ? 'ON' : 'OFF') + '</span>' +
         '<span class="chip">Default: ' + (defFmt === 'short' ? 'Short 9:16' : 'Video 16:9') + '</span>' +
-        '<span class="chip">Limit: ' + maxDay + '/day (API cap 6)</span>' +
+        '<span class="chip">Limit: ' + maxDay + '/day (max 6 slots)</span>' +
       '</div>' +
       '<div class="actions" style="margin-top:12px">' +
       '<button class="btn small primary' + (busy.cron ? ' working' : '') + '" type="button" data-cron="1"' + (busy.cron ? ' disabled aria-busy="true"' : '') + '>' + (busy.cron ? 'Running autopilot' : 'Run autopilot now') + '</button>' +
@@ -452,7 +452,7 @@
         '<label class="help" for="maxday-sel">Daily cap:</label>' +
         '<select id="maxday-sel" class="inline-sel" data-maxday-sel="1" aria-label="Daily upload limit">' + limitOpts + '</select>' +
       '</div>' +
-      '<p class="help" style="margin-top:8px">Default YouTube Data API v3 quota allows 6 video uploads/day (1,600 units each of 10,000).</p>' +
+      '<p class="help" style="margin-top:8px">YouTube Data API v3 gives 100 videos.insert calls/day (since June 2026); Reelworks caps daily slots at 1–6/day for steady channel pacing.</p>' +
       '</div></section>';
   }
 
@@ -906,6 +906,28 @@
     var videoStats = withStats.filter(function (v) { return !isShortVideo(v); });
     var shortsAvg = shortsStats.length ? Math.round(shortsStats.reduce(function (s, v) { return s + v.views; }, 0) / shortsStats.length) : 0;
     var videosAvg = videoStats.length ? Math.round(videoStats.reduce(function (s, v) { return s + v.views; }, 0) / videoStats.length) : 0;
+    var bestSlotChip = '';
+    if (withStats.length >= 10 && avgViews > 0) {
+      var recentTen = withStats.filter(function (v) { return v.postedAt; }).sort(function (a, b) {
+        return new Date(b.postedAt) - new Date(a.postedAt);
+      }).slice(0, 10);
+      if (recentTen.length >= 10) {
+        var byHr = {};
+        recentTen.forEach(function (v) {
+          var hr = new Date(v.postedAt).getHours();
+          (byHr[hr] = byHr[hr] || []).push(v.views / avgViews);
+        });
+        var bestHr = null;
+        Object.keys(byHr).forEach(function (hr) {
+          var arr = byHr[hr];
+          var mean = arr.reduce(function (a, b) { return a + b; }, 0) / arr.length;
+          if (arr.length >= 2 && (!bestHr || mean > bestHr.mean)) bestHr = { hour: Number(hr), mean: mean };
+        });
+        if (bestHr) {
+          bestSlotChip = '<span class="chip go">Best slot: ' + esc(G.clock(new Date(2000, 0, 1, bestHr.hour, 0))) + ' (' + bestHr.mean.toFixed(1) + 'x)</span>';
+        }
+      }
+    }
     var synced = state.settings && state.settings.statsSyncedAt
       ? 'Last synced ' + G.dayWord(new Date(state.settings.statsSyncedAt), new Date()) + ' at ' + G.clock(new Date(state.settings.statsSyncedAt))
       : 'Not synced yet';
@@ -933,6 +955,7 @@
       '<div class="chip-row" style="margin-top:10px">' +
         '<span class="chip">Shorts avg: ' + esc(compact(shortsAvg)) + ' (' + shortsStats.length + ')</span>' +
         '<span class="chip">Videos avg: ' + esc(compact(videosAvg)) + ' (' + videoStats.length + ')</span>' +
+        bestSlotChip +
       '</div>' +
       '<div class="file-row" style="margin-top:12px">' +
         (canSync ? '<button class="btn small primary' + (busy.syncstats ? ' working' : '') + '" type="button" data-sync-stats="1"' + (busy.syncstats ? ' disabled aria-busy="true"' : '') + '>' + (busy.syncstats ? 'Syncing views' : 'Sync live YouTube views') + '</button>' : '<span class="help">Connect YouTube on Approve tab to sync live views.</span>') +

@@ -20,7 +20,7 @@
   'use strict';
 
   var MAX_PER_DAY = 2;
-  var MAX_API_UPLOADS_PER_DAY = 6; // YouTube Data API v3 default: 10,000 units/day, ~1,600 units/upload
+  var MAX_API_UPLOADS_PER_DAY = 6; // Reelworks pacing cap (matches 6 daily slots; YouTube API v3 gives 100 videos.insert/day since June 2026)
   var QUIET_START = 22;   // quiet from 10 pm ...
   var QUIET_END = 7;      // ... until 7 am
   var MAX_LATE_HOURS = 3; // a slot missed by more than this moves to the next slot
